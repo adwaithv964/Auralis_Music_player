@@ -1,0 +1,365 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prototype B — Crate &amp; Shelf | Auralis</title>
+  <style>
+    :root {
+      --bg: #14110F;
+      --surface: #1C1815;
+      --elevated: #241F1B;
+      --hairline: rgba(239, 231, 218, 0.10);
+      --border: rgba(239, 231, 218, 0.20);
+      --text: #EFE7DA;
+      --text-2: rgba(239, 231, 218, 0.72);
+      --text-3: rgba(239, 231, 218, 0.54);
+      --accent: #D9A441;
+      --accent-ink: #14110F;
+      --band: #281F18;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Instrument Sans', 'Noto Sans Malayalam', system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    .ml { line-height: 1.6; }
+    .shell { display: grid; grid-template-columns: 72px 1fr; min-height: 100vh; padding-bottom: 76px; }
+    .rail {
+      background: var(--surface); border-right: 1px solid var(--hairline);
+      display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 10px;
+      position: sticky; top: 0; height: calc(100vh - 76px);
+    }
+    .rail-btn {
+      width: 48px; height: 48px; border: 0; background: transparent; color: var(--text-2);
+      border-radius: 8px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; font-size: 10px; cursor: pointer;
+    }
+    .rail-btn.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+
+    .workspace { padding: 20px 32px 40px; max-width: 1280px; width: 100%; margin: 0 auto; min-width: 0; }
+    .sticky-bar > * { min-width: 0; max-width: 100%; }
+    .sticky-bar {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding-bottom: 16px; border-bottom: 1px solid var(--hairline); margin-bottom: 22px;
+    }
+    .search-input {
+      background: var(--surface); border: 1px solid var(--hairline); color: var(--text);
+      padding: 0 14px; height: 42px; border-radius: 8px; min-width: 260px; font-size: 14px;
+    }
+    .segmented {
+      display: inline-flex; background: var(--surface); border: 1px solid var(--hairline);
+      border-radius: 8px; padding: 3px; gap: 2px; overflow-x: auto; max-width: 100%;
+    }
+    .seg-btn {
+      border: 0; background: transparent; color: var(--text-2); padding: 6px 12px;
+      border-radius: 6px; font-size: 13px; min-height: 34px; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--elevated); color: var(--accent); font-weight: 600; }
+
+    /* Continue strips */
+    .strip-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 28px; }
+    .strip-card {
+      height: 56px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 8px;
+      display: flex; align-items: center; gap: 12px; padding-right: 12px; overflow: hidden; cursor: pointer;
+    }
+    .strip-art { width: 56px; height: 56px; background: linear-gradient(135deg, #5C3A24, #261C15); flex-shrink: 0; }
+    .strip-title { font-weight: 600; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    /* Horizontal sleeve shelf */
+    .sec-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+    .sec-title { font-size: 16px; font-weight: 600; }
+    .sub { color: var(--text-3); font-size: 12px; }
+    .shelf { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; margin-bottom: 30px; }
+    .sleeve-card { cursor: pointer; }
+    .sleeve-box {
+      aspect-ratio: 1; border-radius: 6px; background: linear-gradient(160deg, #4B3324, #1F1916);
+      border: 1px solid var(--hairline); margin-bottom: 8px; display: grid; place-items: end start; padding: 10px;
+      color: var(--text-3); font-size: 11px;
+    }
+    .sleeve-name { font-weight: 600; font-size: 14px; }
+    .sleeve-sub { color: var(--text-2); font-size: 12px; }
+
+    /* Split list + recently played */
+    .split-lists { display: grid; grid-template-columns: 1.4fr 1fr; gap: 24px; }
+    .panel { background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px; padding: 14px 16px; }
+    .row {
+      height: 56px; display: grid; grid-template-columns: 40px 1fr 56px;
+      align-items: center; gap: 12px; border-bottom: 1px solid var(--hairline);
+    }
+    .row:last-child { border-bottom: 0; }
+    .thumb { width: 40px; height: 40px; border-radius: 4px; background: #2E241C; border: 1px solid var(--hairline); }
+    .row-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-sub { color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-dur { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; font-size: 12px; }
+
+    /* Now Playing Split Sheet */
+    .now-view { display: none; padding: 24px 32px; max-width: 1180px; margin: 0 auto; width: 100%; }
+    body.show-now .home-view { display: none; }
+    body.show-now .now-view { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: start; }
+    .now-sleeve-panel {
+      background: var(--band); border: 1px solid var(--border); border-radius: 12px; padding: 24px;
+    }
+    .sleeve-split {
+      width: 100%; aspect-ratio: 1; max-width: 340px; margin: 0 auto 20px; border-radius: 8px;
+      background: linear-gradient(145deg, #7A442C, #2A1D17); border: 1px solid var(--border);
+      display: grid; place-items: center; color: var(--text-2); font-size: 12px;
+    }
+    .now-title { font-family: Georgia, serif; font-size: 24px; font-weight: 600; line-height: 1.4; }
+    .sound-box {
+      background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px;
+      padding: 16px; margin-bottom: 16px;
+    }
+    .chip-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .chip {
+      border: 1px solid var(--hairline); background: var(--elevated); color: var(--text-2);
+      padding: 6px 12px; border-radius: 6px; font-size: 12px;
+    }
+    .chip.active { border-color: var(--accent); color: var(--accent); }
+
+    /* Player bar */
+    .player-bar {
+      position: fixed; left: 0; right: 0; bottom: 0; height: 76px;
+      background: var(--surface); border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; padding: 0 20px; gap: 16px;
+    }
+    .pb-track { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .pb-center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .pb-controls { display: flex; align-items: center; gap: 16px; }
+    .icon-btn { width: 36px; height: 36px; border: 0; background: transparent; color: var(--text-2); display: grid; place-items: center; }
+    .play-circle { width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
+    .scrubber { width: 100%; max-width: 440px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
+    .bar-track { flex: 1; height: 4px; background: var(--elevated); border-radius: 2px; }
+    .bar-fill { width: 42%; height: 100%; background: var(--accent); }
+    .pb-right { display: flex; justify-content: flex-end; gap: 10px; }
+    .sound-pill { min-height: 36px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--elevated); color: var(--text); font-size: 12px; }
+
+    .mobile-nav { display: none; }
+    @media (max-width: 768px) {
+      .shell { grid-template-columns: 1fr; padding-bottom: 124px; }
+      .rail, .player-bar { display: none; }
+      .workspace { padding: 14px 16px 24px; }
+      .search-input { width: 100%; min-width: 0; }
+      .strip-grid { grid-template-columns: 1fr; }
+      .shelf { display: flex; overflow-x: auto; gap: 12px; }
+      .sleeve-card { min-width: 144px; }
+      .split-lists { grid-template-columns: 1fr; }
+      body.show-now .now-view { grid-template-columns: 1fr; padding: 16px; }
+      .sleeve-split { max-width: 240px; }
+      .mobile-nav { display: block; position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface); border-top: 1px solid var(--border); }
+      .mini-player { height: 58px; display: flex; align-items: center; justify-content: space-between; padding: 0 14px; border-bottom: 1px solid var(--hairline); }
+      .tab-row { height: 58px; display: grid; grid-template-columns: repeat(3, 1fr); }
+      .tab-btn { border: 0; background: transparent; color: var(--text-2); font-size: 11px; }
+      .tab-btn.active { color: var(--accent); }
+      body.show-now .mini-player { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail">
+      <button class="rail-btn active">Home</button>
+      <button class="rail-btn">Search</button>
+      <button class="rail-btn">Library</button>
+      <button class="rail-btn" style="margin-top:auto">Sound</button>
+    </aside>
+
+    <main class="workspace home-view">
+      <div class="sticky-bar">
+        <div>
+          <p class="sub">Prototype B — Crate &amp; Shelf</p>
+          <input class="search-input" type="search" value="" placeholder="Search Malayalam, Tamil, Hindi..." aria-label="Search" />
+        </div>
+        <div class="segmented">
+          <button class="seg-btn active">Malayalam</button>
+          <button class="seg-btn">Tamil</button>
+          <button class="seg-btn">Hindi</button>
+          <button class="seg-btn">English</button>
+        </div>
+      </div>
+
+      <section class="strip-grid">
+        <div class="strip-card" onclick="document.body.classList.add('show-now')">
+          <div class="strip-art"></div>
+          <div style="min-width:0">
+            <div class="strip-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div>
+            <div class="sub">Resume · 1:18</div>
+          </div>
+        </div>
+        <div class="strip-card">
+          <div class="strip-art"></div>
+          <div style="min-width:0">
+            <div class="strip-title ml">കുതന്ത്രം · Kuthanthram</div>
+            <div class="sub">Manjummel Boys</div>
+          </div>
+        </div>
+        <div class="strip-card">
+          <div class="strip-art"></div>
+          <div style="min-width:0">
+            <div class="strip-title ml">പെരിയോനേ · Periyone</div>
+            <div class="sub">Aadujeevitham</div>
+          </div>
+        </div>
+      </section>
+
+      <div class="sec-head">
+        <h2 class="sec-title">Mollywood Shelves</h2>
+        <span class="sub">Sharp-cornered record sleeves</span>
+      </div>
+      <section class="shelf">
+        <div class="sleeve-card" onclick="document.body.classList.add('show-now')">
+          <div class="sleeve-box">OST</div>
+          <div class="sleeve-name ml">ആവേശം (Aavesham)</div>
+          <div class="sleeve-sub">Sushin Shyam</div>
+        </div>
+        <div class="sleeve-card">
+          <div class="sleeve-box">OST</div>
+          <div class="sleeve-name ml">മഞ്ഞുമ്മൽ ബോയ്സ്</div>
+          <div class="sleeve-sub">Sushin Shyam</div>
+        </div>
+        <div class="sleeve-card">
+          <div class="sleeve-box">OST</div>
+          <div class="sleeve-name ml">ആടുജീവിതം</div>
+          <div class="sleeve-sub">A.R. Rahman</div>
+        </div>
+        <div class="sleeve-card">
+          <div class="sleeve-box">SINGLE</div>
+          <div class="sleeve-name ml">പ്രേമലു (Premalu)</div>
+          <div class="sleeve-sub">Vishnu Vijay</div>
+        </div>
+        <div class="sleeve-card">
+          <div class="sleeve-box">SINGLE</div>
+          <div class="sleeve-name ml">ഭ്രമയുഗം</div>
+          <div class="sleeve-sub">Christo Xavier</div>
+        </div>
+      </section>
+
+      <section class="split-lists">
+        <div class="panel">
+          <div class="sec-head"><h3 class="sec-title">Trending Malayalam</h3><span class="sub">56 px rows</span></div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div><div class="row-sub">Sushin Shyam, Dabzee</div></div>
+            <div class="row-dur">3:32</div>
+          </div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title ml">Armadham · അർമ്മാദം</div><div class="row-sub">Pranavam Sasi</div></div>
+            <div class="row-dur">3:26</div>
+          </div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title ml">Nebulakal · നെബുലകൾ</div><div class="row-sub">Pradeep Kumar</div></div>
+            <div class="row-dur">4:01</div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="sec-head"><h3 class="sec-title">Your Playlists</h3><span class="sub">Preserved</span></div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title">True Bass</div><div class="row-sub">18 tracks</div></div>
+            <div class="row-dur">64m</div>
+          </div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title">Fav</div><div class="row-sub">34 tracks</div></div>
+            <div class="row-dur">2h</div>
+          </div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title">English Songs</div><div class="row-sub">22 tracks</div></div>
+            <div class="row-dur">1h</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="now-view" aria-label="Now playing">
+      <div class="now-sleeve-panel">
+        <div class="sleeve-split">ALBUM SLEEVE</div>
+        <h2 class="now-title ml">Illuminati · ഇല്ലുമിനാറ്റി</h2>
+        <p class="row-sub ml" style="margin-bottom:14px">Sushin Shyam, Dabzee · ആവേശം</p>
+        <div class="scrubber" style="max-width:none; margin-bottom:14px">
+          <span>1:18</span><div class="bar-track"><div class="bar-fill"></div></div><span>3:32</span>
+        </div>
+        <div style="display:flex; justify-content:space-between; align-items:center">
+          <button class="icon-btn">Prev</button>
+          <button class="play-circle" style="width:52px;height:52px" onclick="document.body.classList.remove('show-now')">Pause</button>
+          <button class="icon-btn">Next</button>
+        </div>
+      </div>
+
+      <div>
+        <div class="sound-box">
+          <div class="sec-head" style="margin-bottom:4px">
+            <strong class="sec-title">Sound</strong>
+            <span class="sub">320 kbps AAC</span>
+          </div>
+          <div class="chip-row">
+            <span class="chip active">Deep Bass</span>
+            <span class="chip">Malayalam Film</span>
+            <span class="chip">Vocal Clarity</span>
+            <span class="chip">Reference</span>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="sec-head"><strong class="sec-title">Playing Next</strong><span class="sub">Queue</span></div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title ml">Armadham · അർമ്മാദം</div><div class="row-sub">Pranavam Sasi</div></div>
+            <div class="row-dur">3:26</div>
+          </div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title ml">Kuthanthram · കുതന്ത്രം</div><div class="row-sub">Vedan, Sushin Shyam</div></div>
+            <div class="row-dur">2:58</div>
+          </div>
+          <div class="row">
+            <div class="thumb"></div>
+            <div><div class="row-title ml">Periyone · പെരിയോനേ</div><div class="row-sub">A.R. Rahman</div></div>
+            <div class="row-dur">4:18</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="player-bar">
+    <div class="pb-track">
+      <div class="thumb"></div>
+      <div>
+        <div class="row-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div>
+        <div class="row-sub">Sushin Shyam</div>
+      </div>
+    </div>
+    <div class="pb-center">
+      <div class="pb-controls">
+        <button class="icon-btn">Prev</button>
+        <button class="play-circle" onclick="document.body.classList.toggle('show-now')">Pause</button>
+        <button class="icon-btn">Next</button>
+      </div>
+      <div class="scrubber"><span>1:18</span><div class="bar-track"><div class="bar-fill"></div></div><span>3:32</span></div>
+    </div>
+    <div class="pb-right">
+      <button class="sound-pill">Queue</button>
+      <button class="sound-pill">Sound · Deep Bass</button>
+    </div>
+  </footer>
+
+  <nav class="mobile-nav">
+    <div class="mini-player" onclick="document.body.classList.add('show-now')">
+      <div class="pb-track"><div class="thumb"></div><div><div class="row-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div><div class="row-sub">Sushin Shyam</div></div></div>
+      <button class="play-circle" style="width:36px;height:36px" aria-label="Pause"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
+    </div>
+    <div class="tab-row">
+      <button class="tab-btn active">Home</button>
+      <button class="tab-btn">Search</button>
+      <button class="tab-btn">Library</button>
+    </div>
+  </nav>
+</body>
+</html>

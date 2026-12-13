@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Prototype A — Liner Notes | Auralis</title>
+  <style>
+    :root {
+      --bg: #14110F;
+      --surface: #1C1815;
+      --elevated: #241F1B;
+      --hairline: rgba(239, 231, 218, 0.10);
+      --border: rgba(239, 231, 218, 0.20);
+      --text: #EFE7DA;
+      --text-2: rgba(239, 231, 218, 0.72);
+      --text-3: rgba(239, 231, 218, 0.54);
+      --accent: #D9A441;
+      --accent-ink: #14110F;
+      --now-tint: #221B15;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Instrument Sans', 'Noto Sans Malayalam', system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.55;
+      min-height: 100vh;
+    }
+    .ml { line-height: 1.6; }
+    .shell { display: grid; grid-template-columns: 72px 1fr; min-height: 100vh; padding-bottom: 76px; }
+    .rail {
+      background: var(--surface);
+      border-right: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 16px 0;
+      gap: 8px;
+      position: sticky;
+      top: 0;
+      height: calc(100vh - 76px);
+    }
+    .brand {
+      width: 44px; height: 44px; display: grid; place-items: center;
+      color: var(--accent); font-weight: 700; margin-bottom: 12px;
+      border: 1px solid var(--hairline); border-radius: 10px;
+    }
+    .rail-btn {
+      width: 48px; height: 48px; border: 0; background: transparent;
+      color: var(--text-2); border-radius: 10px; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 3px; cursor: pointer; font-size: 10px;
+    }
+    .rail-btn.active { background: var(--elevated); color: var(--accent); }
+    .main { padding: 28px 40px 40px; max-width: 1040px; width: 100%; margin: 0 auto; min-width: 0; }
+    .lead-grid > * { min-width: 0; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; flex-wrap: wrap; }
+    .greeting { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+    .sub { color: var(--text-3); font-size: 12px; }
+    .segmented {
+      display: inline-flex; background: var(--surface); border: 1px solid var(--hairline);
+      border-radius: 999px; padding: 3px; gap: 2px;
+    }
+    .seg-btn {
+      border: 0; background: transparent; color: var(--text-2);
+      padding: 6px 14px; border-radius: 999px; font-size: 13px; min-height: 36px; cursor: pointer;
+    }
+    .seg-btn.active { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+    .moods { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; margin-bottom: 28px; }
+    .chip {
+      border: 1px solid var(--hairline); background: var(--surface); color: var(--text-2);
+      padding: 7px 14px; border-radius: 999px; font-size: 13px; white-space: nowrap; min-height: 36px;
+    }
+    .chip.active { border-color: var(--accent); color: var(--text); }
+
+    /* Lead liner-note card */
+    .lead-grid { display: grid; grid-template-columns: 1.5fr 1fr; gap: 16px; margin-bottom: 32px; }
+    .lead-card {
+      background: var(--surface); border: 1px solid var(--hairline); border-radius: 12px;
+      padding: 18px; display: flex; gap: 18px; align-items: center;
+    }
+    .cover {
+      width: 104px; height: 104px; border-radius: 8px; flex-shrink: 0;
+      background: linear-gradient(135deg, #6E3B26, #281B14);
+      border: 1px solid var(--hairline); display: grid; place-items: center;
+      color: var(--text-2); font-size: 11px; letter-spacing: 0.08em;
+    }
+    .lead-meta { flex: 1; min-width: 0; }
+    .kicker { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent); margin-bottom: 4px; }
+    .lead-title { font-size: 18px; font-weight: 600; margin-bottom: 2px; }
+    .lead-artist { color: var(--text-2); font-size: 13px; margin-bottom: 12px; }
+    .btn-play {
+      min-height: 44px; padding: 0 18px; border-radius: 999px; border: 0;
+      background: var(--accent); color: var(--accent-ink); font-weight: 600;
+      display: inline-flex; align-items: center; gap: 8px; cursor: pointer;
+    }
+    .side-picks { display: flex; flex-direction: column; gap: 10px; justify-content: center; }
+    .mini-pick {
+      background: var(--surface); border: 1px solid var(--hairline); border-radius: 10px;
+      padding: 8px 12px; display: flex; align-items: center; gap: 12px; min-height: 56px;
+    }
+    .thumb { width: 40px; height: 40px; border-radius: 6px; background: #2D251E; flex-shrink: 0; border: 1px solid var(--hairline); }
+
+    /* Dense 56px track rows */
+    .sec-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+    .sec-title { font-size: 16px; font-weight: 600; }
+    .rows { border-top: 1px solid var(--hairline); }
+    .row {
+      height: 56px; display: grid; grid-template-columns: 32px 40px 1fr 180px 56px;
+      align-items: center; gap: 12px; padding: 0 8px; border-bottom: 1px solid var(--hairline);
+    }
+    .row.active { background: var(--surface); }
+    .row-num { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: center; }
+    .row.active .row-num { color: var(--accent); font-weight: 600; }
+    .row-title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-sub { color: var(--text-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-album { color: var(--text-3); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .row-dur { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; font-size: 13px; }
+
+    /* Player bar */
+    .player-bar {
+      position: fixed; left: 0; right: 0; bottom: 0; height: 76px;
+      background: var(--surface); border-top: 1px solid var(--border);
+      display: grid; grid-template-columns: 1fr 1.4fr 1fr; align-items: center; padding: 0 20px; gap: 16px;
+    }
+    .pb-track { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .pb-center { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+    .pb-controls { display: flex; align-items: center; gap: 16px; }
+    .icon-btn {
+      width: 36px; height: 36px; border: 0; background: transparent; color: var(--text-2);
+      display: grid; place-items: center; cursor: pointer;
+    }
+    .play-circle {
+      width: 40px; height: 40px; border-radius: 50%; border: 0;
+      background: var(--accent); color: var(--accent-ink); display: grid; place-items: center;
+    }
+    .scrubber { width: 100%; max-width: 440px; display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-3); }
+    .bar-track { flex: 1; height: 4px; background: var(--elevated); border-radius: 2px; overflow: hidden; }
+    .bar-fill { width: 38%; height: 100%; background: var(--accent); }
+    .pb-right { display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+    .sound-pill {
+      min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--elevated); color: var(--text); font-size: 12px; display: inline-flex; align-items: center; gap: 6px;
+    }
+
+    /* Now Playing view */
+    .now-view {
+      display: none; min-height: calc(100vh - 76px);
+      background: linear-gradient(180deg, var(--now-tint) 0%, var(--bg) 68%);
+      padding: 32px 24px 40px;
+      flex-direction: column; align-items: center; justify-content: center;
+    }
+    body.show-now .home-view { display: none; }
+    body.show-now .now-view { display: flex; }
+    .now-tabs {
+      display: inline-flex; gap: 4px; background: var(--surface); border: 1px solid var(--hairline);
+      padding: 3px; border-radius: 999px; margin-bottom: 24px;
+    }
+    .sleeve-lg {
+      width: 320px; height: 320px; border-radius: 10px;
+      background: linear-gradient(145deg, #7A442C, #2A1D17);
+      border: 1px solid var(--border); display: grid; place-items: center;
+      margin-bottom: 24px; color: var(--text-2); letter-spacing: 0.08em; font-size: 12px;
+    }
+    .now-meta { width: 100%; max-width: 380px; margin-bottom: 18px; }
+    .now-title { font-family: Georgia, serif; font-size: 24px; font-weight: 600; line-height: 1.4; margin-bottom: 4px; }
+    .now-artist { color: var(--text-2); font-size: 14px; }
+    .now-controls { width: 100%; max-width: 380px; display: flex; flex-direction: column; gap: 16px; }
+    .now-transport { display: flex; align-items: center; justify-content: space-between; }
+    .play-lg { width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
+    .now-footer { display: flex; justify-content: space-between; align-items: center; padding-top: 8px; }
+
+    /* Mobile <= 768px */
+    .mobile-nav { display: none; }
+    @media (max-width: 768px) {
+      .shell { grid-template-columns: 1fr; padding-bottom: 124px; }
+      .rail, .player-bar { display: none; }
+      .main { padding: 18px 16px 24px; }
+      .lead-grid { grid-template-columns: 1fr; }
+      .lead-card { padding: 14px; gap: 14px; }
+      .cover { width: 84px; height: 84px; }
+      .row { grid-template-columns: 24px 40px 1fr 48px; }
+      .row-album { display: none; }
+      .sleeve-lg { width: 280px; height: 280px; }
+      .now-view { min-height: calc(100vh - 64px); padding: 20px 20px 84px; }
+      .mobile-nav {
+        display: block; position: fixed; left: 0; right: 0; bottom: 0; background: var(--surface);
+        border-top: 1px solid var(--border);
+      }
+      .mini-player {
+        height: 58px; display: flex; align-items: center; justify-content: space-between;
+        padding: 0 14px; border-bottom: 1px solid var(--hairline); gap: 10px;
+      }
+      .tab-row { height: 58px; display: grid; grid-template-columns: repeat(3, 1fr); }
+      .tab-btn {
+        border: 0; background: transparent; color: var(--text-2); font-size: 11px;
+        display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+      }
+      .tab-btn.active { color: var(--accent); }
+      body.show-now .mini-player { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <aside class="rail" aria-label="Primary navigation">
+      <div class="brand">A</div>
+      <button class="rail-btn active">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+        <span>Home</span>
+      </button>
+      <button class="rail-btn">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span>Search</span>
+      </button>
+      <button class="rail-btn">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 19V5a1 1 0 0 1 1-1h4v16H5a1 1 0 0 1-1-1Zm6-15h5v16h-5V4Zm7 2 4 1v13l-4-1V6Z"/></svg>
+        <span>Library</span>
+      </button>
+      <button class="rail-btn" style="margin-top:auto">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4"/></svg>
+        <span>Sound</span>
+      </button>
+    </aside>
+
+    <main class="main home-view">
+      <header class="topbar">
+        <div>
+          <p class="sub">Prototype A — Liner Notes</p>
+          <h1 class="greeting">Good evening</h1>
+        </div>
+        <div class="segmented" role="tablist" aria-label="Language">
+          <button class="seg-btn active">Malayalam</button>
+          <button class="seg-btn">Tamil</button>
+          <button class="seg-btn">Hindi</button>
+          <button class="seg-btn">English</button>
+        </div>
+      </header>
+
+      <div class="moods">
+        <button class="chip active">All</button>
+        <button class="chip">Melody</button>
+        <button class="chip">Romantic</button>
+        <button class="chip">Folk</button>
+        <button class="chip">Party</button>
+        <button class="chip">Devotional</button>
+      </div>
+
+      <section class="lead-grid">
+        <div class="lead-card">
+          <div class="cover">SLEEVE</div>
+          <div class="lead-meta">
+            <p class="kicker">Continue listening</p>
+            <h2 class="lead-title ml">Illuminati · ഇല്ലുമിനാറ്റി</h2>
+            <p class="lead-artist ml">Sushin Shyam, Dabzee · ആവേശം (2024)</p>
+            <button class="btn-play" onclick="document.body.classList.add('show-now')">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20"/></svg>
+              <span>Resume · 1:18</span>
+            </button>
+          </div>
+        </div>
+        <div class="side-picks">
+          <div class="mini-pick">
+            <div class="thumb"></div>
+            <div>
+              <div class="row-title ml">Kuthanthram · കുതന്ത്രം</div>
+              <div class="row-sub ml">മഞ്ഞുമ്മൽ ബോയ്സ് · Sushin Shyam</div>
+            </div>
+          </div>
+          <div class="mini-pick">
+            <div class="thumb"></div>
+            <div>
+              <div class="row-title ml">Nebulakal · നെബുലകൾ</div>
+              <div class="row-sub">Pradeep Kumar · Manjummel Boys</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section>
+        <div class="sec-head">
+          <h2 class="sec-title">In rotation — Malayalam</h2>
+          <span class="sub">Dense 56 px rows</span>
+        </div>
+        <div class="rows">
+          <div class="row active">
+            <span class="row-num">01</span>
+            <div class="thumb"></div>
+            <div>
+              <div class="row-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div>
+              <div class="row-sub">Sushin Shyam, Dabzee</div>
+            </div>
+            <div class="row-album ml">ആവേശം (Aavesham)</div>
+            <div class="row-dur">3:32</div>
+          </div>
+          <div class="row">
+            <span class="row-num">02</span>
+            <div class="thumb"></div>
+            <div>
+              <div class="row-title ml">Armadham · അർമ്മാദം</div>
+              <div class="row-sub">Pranavam Sasi, Sushin Shyam</div>
+            </div>
+            <div class="row-album">Aavesham</div>
+            <div class="row-dur">3:26</div>
+          </div>
+          <div class="row">
+            <span class="row-num">03</span>
+            <div class="thumb"></div>
+            <div>
+              <div class="row-title ml">Periyone · പെരിയോനേ</div>
+              <div class="row-sub">A.R. Rahman, Jithin Raj</div>
+            </div>
+            <div class="row-album ml">ആടുജീവിതം (Aadujeevitham)</div>
+            <div class="row-dur">4:18</div>
+          </div>
+          <div class="row">
+            <span class="row-num">04</span>
+            <div class="thumb"></div>
+            <div>
+              <div class="row-title ml">Kudukku · കുടുക്ക്</div>
+              <div class="row-sub">Vineeth Sreenivasan</div>
+            </div>
+            <div class="row-album">Love Action Drama</div>
+            <div class="row-dur">3:12</div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <section class="now-view" aria-label="Now playing">
+      <div class="now-tabs">
+        <button class="seg-btn active">Now Playing</button>
+        <button class="seg-btn">Music Video</button>
+      </div>
+      <div class="sleeve-lg">ALBUM SLEEVE · 500×500</div>
+      <div class="now-meta">
+        <h2 class="now-title ml">Illuminati · ഇല്ലുമിനാറ്റി</h2>
+        <p class="now-artist ml">Sushin Shyam, Dabzee · ആവേശം</p>
+      </div>
+      <div class="now-controls">
+        <div class="scrubber" style="max-width:none">
+          <span>1:18</span>
+          <div class="bar-track"><div class="bar-fill"></div></div>
+          <span>3:32</span>
+        </div>
+        <div class="now-transport">
+          <button class="icon-btn" aria-label="Shuffle">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5"/></svg>
+          </button>
+          <button class="icon-btn" aria-label="Previous">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg>
+          </button>
+          <button class="play-lg" aria-label="Pause" onclick="document.body.classList.remove('show-now')">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+          </button>
+          <button class="icon-btn" aria-label="Next">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18 14.5 12 6 6v12zM16 6v12h2V6h-2z"/></svg>
+          </button>
+          <button class="icon-btn" aria-label="Repeat">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><path d="m17 1 4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><path d="m7 23-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>
+          </button>
+        </div>
+        <div class="now-footer">
+          <span class="sub">320 kbps AAC · Direct</span>
+          <button class="sound-pill">Sound · Deep Bass</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <footer class="player-bar">
+    <div class="pb-track">
+      <div class="thumb"></div>
+      <div>
+        <div class="row-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div>
+        <div class="row-sub">Sushin Shyam, Dabzee</div>
+      </div>
+    </div>
+    <div class="pb-center">
+      <div class="pb-controls">
+        <button class="icon-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6 8.5 6V6z"/></svg></button>
+        <button class="play-circle" onclick="document.body.classList.toggle('show-now')"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg></button>
+        <button class="icon-btn"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18 14.5 12 6 6v12zM16 6v12h2V6h-2z"/></svg></button>
+      </div>
+      <div class="scrubber">
+        <span>1:18</span>
+        <div class="bar-track"><div class="bar-fill"></div></div>
+        <span>3:32</span>
+      </div>
+    </div>
+    <div class="pb-right">
+      <button class="sound-pill">Sound · Deep Bass</button>
+    </div>
+  </footer>
+
+  <nav class="mobile-nav" aria-label="Mobile navigation">
+    <div class="mini-player" onclick="document.body.classList.add('show-now')">
+      <div class="pb-track">
+        <div class="thumb"></div>
+        <div>
+          <div class="row-title ml">Illuminati · ഇല്ലുമിനാറ്റി</div>
+          <div class="row-sub">Sushin Shyam</div>
+        </div>
+      </div>
+      <button class="play-circle" style="width:36px;height:36px">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
+      </button>
+    </div>
+    <div class="tab-row">
+      <button class="tab-btn active">Home</button>
+      <button class="tab-btn">Search</button>
+      <button class="tab-btn">Library</button>
+    </div>
+  </nav>
+</body>
+</html>
