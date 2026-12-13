@@ -261,8 +261,6 @@ export function AuthPage() {
           background: rgba(255,255,255,0.04);
           border: 1px solid rgba(255,255,255,0.09);
           border-radius: 20px;
-          backdrop-filter: blur(20px);
-          -webkit-backdrop-filter: blur(20px);
           box-shadow: 0 24px 80px rgba(0,0,0,0.5);
           animation: auth-card-in 0.4s cubic-bezier(0.22,1,0.36,1);
         }

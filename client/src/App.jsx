@@ -9,14 +9,18 @@
  *
  * This file is intentionally thin. All logic lives in context/ and pages/.
  */
-import { lazy, Suspense }       from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { AppProvider }          from './context/AppContext';
 import { PlayerProvider }       from './context/PlayerContext';
 import { AudioEngineProvider }  from './audio/AudioEngineContext';
 import { AlbumThemeProvider }   from './context/AlbumThemeContext';
 import { AuthPage }             from './pages/Auth/AuthPage';
+import { UpdateToast }          from './components/UpdateToast/UpdateToast';
 import { setApiToken }          from './services/api';
+import { initAppUpdate }        from './pwa/pwaUpdate';
+import { migrateLegacyClientState } from './persistence/migrate';
+import { usePlayerStore, useSettingsStore } from './stores';
 import './index.css';
 
 // Lazy-load AppShell so unauthenticated visitors only load the small auth bundle
@@ -80,9 +84,44 @@ function AuthGate() {
 }
 
 export default function App() {
+  const [updateReady, setUpdateReady] = useState(false);
+  const reloadFnRef = useRef(null);
+
+  useEffect(() => {
+    void migrateLegacyClientState().then(({ settings, playback }) => {
+      if (settings) {
+        useSettingsStore.getState().hydrateSettings(settings);
+      }
+      if (playback) {
+        usePlayerStore.getState().hydratePlayer(playback);
+      }
+    });
+
+    const disposeUpdate = initAppUpdate({
+      saveState: async () => {
+        await usePlayerStore.getState().persistNow();
+      },
+      onNeedRefresh: (reload) => {
+        reloadFnRef.current = reload;
+        setUpdateReady(true);
+      },
+    });
+
+    return disposeUpdate;
+  }, []);
+
   return (
     <AuthProvider>
       <AuthGate />
+      <UpdateToast
+        visible={updateReady}
+        onReload={async () => {
+          if (reloadFnRef.current) {
+            await reloadFnRef.current();
+          }
+        }}
+        onDismiss={() => setUpdateReady(false)}
+      />
     </AuthProvider>
   );
 }

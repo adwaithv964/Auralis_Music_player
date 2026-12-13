@@ -1,0 +1,112 @@
+/* ==========================================================================
+   Auralis Design Tokens — "Quiet Listening Room"
+   Plain CSS custom properties for surfaces, text, accent, type, spacing,
+   touch targets, and motion. Zero backdrop-filter / glow / neon tokens.
+   ========================================================================== */
+
+:root {
+  /* Surfaces (Warm Ink) */
+  --bg-base: #14110F;
+  --bg-surface: #1C1815;
+  --bg-surface-elevated: #241F1B;
+  --bg-surface-hover: #2C2621;
+
+  /* Hairline borders */
+  --border-hairline: rgba(239, 231, 218, 0.10);
+  --border-strong: rgba(239, 231, 218, 0.22);
+
+  /* Text (Bone — WCAG AA contrast on #14110F & #1C1815) */
+  --text-primary: #EFE7DA;
+  --text-secondary: rgba(239, 231, 218, 0.72);
+  --text-muted: rgba(239, 231, 218, 0.56);
+
+  /* Accent (Muted Turmeric default; tracks dynamic album tint when active) */
+  --accent: #D9A441;
+  --accent-ink: #14110F;
+  --accent-tint: rgba(217, 164, 65, 0.14);
+
+  /* Semantic */
+  --status-ok: #7FB069;
+  --status-warn: #D9A441;
+  --status-error: #D96B52;
+
+  /* Typography */
+  --font-sans: 'Instrument Sans', 'Noto Sans Malayalam', 'Anek Malayalam', system-ui, -apple-system, sans-serif;
+  --font-display: 'Fraunces', 'Noto Sans Malayalam', Georgia, serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
+
+  --text-xs: 0.75rem;    /* 12px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-base: 1rem;     /* 16px */
+  --text-lg: 1.25rem;    /* 20px */
+  --text-xl: 1.5rem;     /* 24px */
+  --text-2xl: 2rem;      /* 32px */
+
+  /* Malayalam-safe line-heights (>= 1.5 for ligatures and ascenders/descenders) */
+  --leading-ui: 1.5;
+  --leading-ml: 1.6;
+  --leading-tight: 1.25;
+
+  /* Spacing scale (4px base) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-pill: 9999px;
+
+  /* Accessibility */
+  --touch-target: 44px;
+  --focus-ring: 2px solid var(--accent);
+  --focus-offset: 2px;
+
+  /* Motion (transform & opacity only, 150-250ms ease-out) */
+  --motion-fast: 150ms;
+  --motion-base: 220ms;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Layout */
+  --row-height: 56px;
+  --nav-rail-width: 72px;
+  --player-bar-height: 76px;
+}
+
+/* Optional Light Theme: Warm Paper */
+[data-theme="light"] {
+  --bg-base: #F6F1E8;
+  --bg-surface: #EDE5D8;
+  --bg-surface-elevated: #E4DAC9;
+  --bg-surface-hover: #DAD0BE;
+
+  --border-hairline: rgba(20, 17, 15, 0.12);
+  --border-strong: rgba(20, 17, 15, 0.25);
+
+  --text-primary: #14110F;
+  --text-secondary: rgba(20, 17, 15, 0.72);
+  --text-muted: rgba(20, 17, 15, 0.56);
+
+  --accent: #A47218;
+  --accent-ink: #F6F1E8;
+  --accent-tint: rgba(164, 114, 24, 0.12);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0ms;
+    --motion-base: 0ms;
+  }
+}
+
+/* Visible focus rings */
+:focus-visible {
+  outline: var(--focus-ring);
+  outline-offset: var(--focus-offset);
+}

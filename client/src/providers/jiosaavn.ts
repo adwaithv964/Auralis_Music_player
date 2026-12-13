@@ -1,0 +1,421 @@
+import {
+  getMetadataCache,
+  setMetadataCache,
+} from '../persistence/db';
+import type {
+  MusicProvider,
+  SearchOptions,
+  StreamResolution,
+} from './MusicProvider';
+import {
+  AlbumDetailsSchema,
+  PlaylistDetailsSchema,
+  SearchResultSchema,
+  StreamResolveResponseSchema,
+  TrackSchema,
+  TrendingResponseSchema,
+  type AlbumDetails,
+  type PlaylistDetails,
+  type SearchResult,
+  type StreamQuality,
+  type Track,
+  type TrendingResponse,
+} from './schemas';
+
+const MEMORY_LRU_MAX = 60;
+const SEARCH_TTL_MS = 5 * 60 * 1000;
+const TRENDING_TTL_MS = 15 * 60 * 1000;
+const DETAIL_TTL_MS = 30 * 60 * 1000;
+
+export function rewriteSaavnBitrate(url: string, quality: StreamQuality): string {
+  if (!url) return '';
+  if (!url.includes('saavncdn.com')) return url;
+  return url.replace(/_(320|160|96|48|12)\.mp4(\?|$)/, `_${quality}.mp4$2`);
+}
+
+function decodeHtml(str: string): string {
+  return str
+    .replace(/&quot;/gi, '"')
+    .replace(/&#039;|&apos;/gi, "'")
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>');
+}
+
+class MemoryLru<T> {
+  private readonly map = new Map<string, { value: T; expiresAt: number }>();
+  private readonly max: number;
+
+  constructor(max = MEMORY_LRU_MAX) {
+    this.max = max;
+  }
+
+  get(key: string): { value: T; isStale: boolean } | null {
+    const entry = this.map.get(key);
+    if (!entry) return null;
+    this.map.delete(key);
+    this.map.set(key, entry);
+    return { value: entry.value, isStale: Date.now() > entry.expiresAt };
+  }
+
+  set(key: string, value: T, ttlMs: number): void {
+    if (this.map.has(key)) this.map.delete(key);
+    if (this.map.size >= this.max) {
+      const oldest = this.map.keys().next().value;
+      if (oldest !== undefined) this.map.delete(oldest);
+    }
+    this.map.set(key, { value, expiresAt: Date.now() + ttlMs });
+  }
+}
+
+export class JioSaavnProvider implements MusicProvider {
+  readonly name = 'jiosaavn';
+  private readonly memCache = new MemoryLru<unknown>(MEMORY_LRU_MAX);
+  private readonly inflight = new Map<string, Promise<unknown>>();
+
+  /**
+   * Stale-while-revalidate helper:
+   * - Never caches audio streams; metadata only.
+   * - Returns fresh cache immediately; returns stale cache while refreshing in background.
+   */
+  private async swr<T>(
+    key: string,
+    ttlMs: number,
+    fetcher: () => Promise<T>,
+    signal?: AbortSignal,
+  ): Promise<T> {
+    const mem = this.memCache.get(key);
+    if (mem && !mem.isStale) {
+      return mem.value as T;
+    }
+
+    const runFetch = (): Promise<T> => {
+      const existing = this.inflight.get(key);
+      if (existing) return existing as Promise<T>;
+      const promise = fetcher()
+        .then((fresh) => {
+          this.memCache.set(key, fresh, ttlMs);
+          void setMetadataCache(key, fresh, ttlMs);
+          return fresh;
+        })
+        .finally(() => {
+          this.inflight.delete(key);
+        });
+      this.inflight.set(key, promise);
+      return promise;
+    };
+
+    if (mem && mem.isStale) {
+      void runFetch().catch(() => {});
+      return mem.value as T;
+    }
+
+    const idbEntry = await getMetadataCache<T>(key);
+    if (idbEntry) {
+      this.memCache.set(key, idbEntry.value, Math.max(0, idbEntry.expiresAt - Date.now()));
+      if (Date.now() <= idbEntry.expiresAt) {
+        return idbEntry.value;
+      }
+      void runFetch().catch(() => {});
+      return idbEntry.value;
+    }
+
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    return runFetch();
+  }
+
+  async search(query: string, options: SearchOptions = {}): Promise<SearchResult> {
+    const {
+      language = 'malayalam',
+      mood = '',
+      page = 0,
+      limit = 50,
+      signal,
+    } = options;
+    const trimmed = query.trim();
+    const cacheKey = `search:${language}:${mood}:${page}:${limit}:${trimmed.toLowerCase()}`;
+
+    const fetchSearch = async (): Promise<SearchResult> => {
+      const params = new URLSearchParams({
+        term: trimmed,
+        language,
+        page: String(page),
+        limit: String(limit),
+        ...(mood ? { mood } : {}),
+      });
+      const res = await fetch(`/api/external/search?${params.toString()}`, { signal });
+      if (!res.ok) {
+        throw new Error(`Search failed: ${res.status}`);
+      }
+      const raw: unknown = await res.json();
+      return SearchResultSchema.parse(raw);
+    };
+
+    if (signal) {
+      // Bypass SWR background detachment when caller supplies an explicit AbortSignal
+      const mem = this.memCache.get(cacheKey);
+      if (mem && !mem.isStale) return mem.value as SearchResult;
+      const result = await fetchSearch();
+      this.memCache.set(cacheKey, result, SEARCH_TTL_MS);
+      void setMetadataCache(cacheKey, result, SEARCH_TTL_MS);
+      return result;
+    }
+
+    return this.swr(cacheKey, SEARCH_TTL_MS, fetchSearch);
+  }
+
+  async song(id: string, hint?: Partial<Track>, signal?: AbortSignal): Promise<Track | null> {
+    const cleanId = id.replace(/^saavn-/, '');
+    if (!cleanId) return null;
+    const cacheKey = `song:${cleanId}`;
+
+    return this.swr(
+      cacheKey,
+      DETAIL_TTL_MS,
+      async () => {
+        if (id.startsWith('saavn-') || !id.includes('-')) {
+          const target = `https://www.jiosaavn.com/api.php?__call=song.getDetails&cc=in&_marker=0&_format=json&api_version=4&pids=${encodeURIComponent(cleanId)}`;
+          const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
+          if (res.ok) {
+            const data = (await res.json()) as Record<string, Record<string, unknown>>;
+            const item = data?.[cleanId] ?? (Array.isArray(data?.songs) ? data.songs[0] : null);
+            if (item && typeof item === 'object') {
+              const title = decodeHtml(String(item.title ?? item.song ?? hint?.title ?? ''));
+              const moreInfo = (item.more_info as Record<string, unknown> | undefined) ?? {};
+              const artist = decodeHtml(
+                String(moreInfo.singers ?? item.primary_artists ?? hint?.artist ?? 'Unknown'),
+              );
+              const album = decodeHtml(String(moreInfo.album ?? item.album ?? hint?.album ?? ''));
+              const art = String(item.image ?? hint?.artworkUrl ?? '').replace('150x150', '500x500');
+              return TrackSchema.parse({
+                id: `saavn-${cleanId}`,
+                title,
+                artist,
+                album,
+                duration: Number(item.duration ?? moreInfo.duration ?? hint?.duration ?? 0),
+                language: String(item.language ?? hint?.language ?? 'malayalam'),
+                artworkUrl: art,
+                previewUrl: hint?.previewUrl ?? '',
+                sourceType: 'saavn',
+                isFull: true,
+              });
+            }
+          }
+        }
+
+        if (hint?.title) {
+          const res = await this.streamUrl(id, '320', hint, signal);
+          return TrackSchema.parse({
+            ...hint,
+            id,
+            previewUrl: res.url,
+            streamUrl: res.url,
+            isFull: true,
+          });
+        }
+        return null;
+      },
+      signal,
+    );
+  }
+
+  /**
+   * Resolves a direct stream URL at the requested bitrate (320 / 160 / 96 / 48 kbps).
+   * Never caches audio streams; direct CDN streaming only.
+   */
+  async streamUrl(
+    _id: string,
+    quality: StreamQuality = '320',
+    hint?: Partial<Track>,
+    signal?: AbortSignal,
+  ): Promise<StreamResolution> {
+    const existing = hint?.previewUrl || hint?.streamUrl || '';
+    if (existing.includes('saavncdn.com')) {
+      return {
+        url: rewriteSaavnBitrate(existing, quality),
+        quality,
+        contentType: 'audio/mp4',
+        via: 'saavn-direct',
+      };
+    }
+
+    if (hint?.sourceType === 'audius' && existing) {
+      return {
+        url: existing,
+        quality,
+        contentType: 'audio/mpeg',
+        via: 'audius',
+      };
+    }
+
+    if (!hint?.title) {
+      throw new Error('Track title required to resolve JioSaavn stream');
+    }
+
+    const params = new URLSearchParams({
+      title: hint.title,
+      artist: hint.artist ?? '',
+      album: hint.album ?? '',
+    });
+    const res = await fetch(`/api/saavn/stream?${params.toString()}`, { signal });
+    if (!res.ok) {
+      throw new Error(`Stream resolve failed: ${res.status}`);
+    }
+    const raw: unknown = await res.json();
+    const parsed = StreamResolveResponseSchema.parse(raw);
+
+    return {
+      url: parsed.via === 'saavn' ? rewriteSaavnBitrate(parsed.streamUrl, quality) : parsed.streamUrl,
+      quality,
+      contentType: parsed.contentType,
+      via: parsed.via,
+    };
+  }
+
+  async album(id: string, signal?: AbortSignal): Promise<AlbumDetails | null> {
+    const cleanId = id.replace(/^album-/, '');
+    if (!cleanId) return null;
+    const cacheKey = `album:${cleanId}`;
+
+    return this.swr(
+      cacheKey,
+      DETAIL_TTL_MS,
+      async () => {
+        const target = `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${encodeURIComponent(cleanId)}&_format=json&_marker=0&api_version=4`;
+        const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
+        if (!res.ok) return null;
+        const data = (await res.json()) as Record<string, unknown>;
+        const list = Array.isArray(data?.list) ? (data.list as Array<Record<string, unknown>>) : [];
+        const tracks = list
+          .map((item) => {
+            const mi = (item.more_info as Record<string, unknown> | undefined) ?? {};
+            return TrackSchema.parse({
+              id: `saavn-${String(item.id ?? '')}`,
+              title: decodeHtml(String(item.title ?? item.song ?? '')),
+              artist: decodeHtml(String(mi.singers ?? item.primary_artists ?? '')),
+              album: decodeHtml(String(data.title ?? mi.album ?? '')),
+              duration: Number(item.duration ?? mi.duration ?? 0),
+              artworkUrl: String(item.image ?? data.image ?? '').replace('150x150', '500x500'),
+              sourceType: 'saavn',
+              isFull: true,
+            });
+          })
+          .filter((t) => t.id !== 'saavn-');
+
+        return AlbumDetailsSchema.parse({
+          id: cleanId,
+          title: decodeHtml(String(data.title ?? '')),
+          artist: decodeHtml(String(data.primary_artists ?? '')),
+          artworkUrl: String(data.image ?? '').replace('150x150', '500x500'),
+          year: data.year ? String(data.year) : undefined,
+          tracks,
+        });
+      },
+      signal,
+    );
+  }
+
+  async playlist(id: string, signal?: AbortSignal): Promise<PlaylistDetails | null> {
+    const cleanId = id.replace(/^saavn-pl-/, '');
+    if (!cleanId) return null;
+    const cacheKey = `saavn-playlist:${cleanId}`;
+
+    return this.swr(
+      cacheKey,
+      DETAIL_TTL_MS,
+      async () => {
+        const target = `https://www.jiosaavn.com/api.php?__call=playlist.getDetails&listid=${encodeURIComponent(cleanId)}&_format=json&_marker=0&api_version=4`;
+        const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
+        if (!res.ok) return null;
+        const data = (await res.json()) as Record<string, unknown>;
+        const list = Array.isArray(data?.list) ? (data.list as Array<Record<string, unknown>>) : [];
+        const tracks = list
+          .map((item) => {
+            const mi = (item.more_info as Record<string, unknown> | undefined) ?? {};
+            return TrackSchema.parse({
+              id: `saavn-${String(item.id ?? '')}`,
+              title: decodeHtml(String(item.title ?? item.song ?? '')),
+              artist: decodeHtml(String(mi.singers ?? item.primary_artists ?? '')),
+              album: decodeHtml(String(mi.album ?? '')),
+              duration: Number(item.duration ?? mi.duration ?? 0),
+              artworkUrl: String(item.image ?? '').replace('150x150', '500x500'),
+              sourceType: 'saavn',
+              isFull: true,
+            });
+          })
+          .filter((t) => t.id !== 'saavn-');
+
+        return PlaylistDetailsSchema.parse({
+          id: cleanId,
+          name: decodeHtml(String(data.title ?? data.listname ?? 'Playlist')),
+          coverUrl: String(data.image ?? '').replace('150x150', '500x500'),
+          tracks,
+          count: tracks.length,
+        });
+      },
+      signal,
+    );
+  }
+
+  async trending(language = 'malayalam', signal?: AbortSignal): Promise<TrendingResponse> {
+    const cacheKey = `trending:${language.toLowerCase()}`;
+    return this.swr(
+      cacheKey,
+      TRENDING_TTL_MS,
+      async () => {
+        const res = await fetch(`/api/trending?language=${encodeURIComponent(language)}`, { signal });
+        if (!res.ok) {
+          throw new Error(`Trending failed: ${res.status}`);
+        }
+        const raw: unknown = await res.json();
+        return TrendingResponseSchema.parse(raw);
+      },
+      signal,
+    );
+  }
+}
+
+export const musicProvider: MusicProvider = new JioSaavnProvider();
+
+/**
+ * 250 ms debounced search helper with AbortController cancellation.
+ */
+export function createDebouncedSearch(provider: MusicProvider = musicProvider, delayMs = 250) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let activeController: AbortController | null = null;
+
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  };
+
+  const run = (query: string, options: Omit<SearchOptions, 'signal'> = {}): Promise<SearchResult> => {
+    cancel();
+    return new Promise((resolve, reject) => {
+      timer = setTimeout(async () => {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const result = await provider.search(query, { ...options, signal: controller.signal });
+          if (activeController === controller) activeController = null;
+          resolve(result);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+          reject(err);
+        }
+      }, delayMs);
+    });
+  };
+
+  return { run, cancel };
+}

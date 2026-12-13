@@ -1,0 +1,120 @@
+import { z } from 'zod';
+
+export const StreamQualitySchema = z.enum(['320', '160', '96', '48']);
+export type StreamQuality = z.infer<typeof StreamQualitySchema>;
+
+export const VersionInfoSchema = z.object({
+  tier: z.number().optional(),
+  badge: z.string().optional(),
+  label: z.string().optional(),
+}).passthrough();
+
+export const TrackSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().default('Unknown Title'),
+  artist: z.string().default('Unknown Artist'),
+  album: z.string().default(''),
+  duration: z.coerce.number().nonnegative().default(0),
+  genre: z.string().default('Music'),
+  language: z.string().default('malayalam'),
+  artworkUrl: z.string().default(''),
+  previewUrl: z.string().default(''),
+  streamUrl: z.string().optional(),
+  sourceType: z.string().default('saavn'),
+  isFull: z.boolean().optional(),
+  isOST: z.boolean().optional(),
+  matchScore: z.number().optional(),
+  versionInfo: VersionInfoSchema.optional(),
+  color: z.array(z.string()).optional(),
+  lyrics: z.array(z.string()).optional(),
+  playedAt: z.union([z.string(), z.number(), z.date()]).optional(),
+  likedAt: z.union([z.string(), z.number(), z.date()]).optional(),
+}).passthrough();
+
+export type Track = z.infer<typeof TrackSchema>;
+
+export const SearchResultSchema = z.object({
+  language: z.string().optional(),
+  mood: z.string().optional(),
+  page: z.number().optional(),
+  tracks: z.array(TrackSchema).default([]),
+});
+
+export type SearchResult = z.infer<typeof SearchResultSchema>;
+
+export const StreamResolveResponseSchema = z.object({
+  streamUrl: z.string().min(1),
+  contentType: z.string().default('audio/mp4'),
+  via: z.string().default('saavn'),
+  matchedSong: z.string().optional(),
+  videoId: z.string().optional(),
+  requestId: z.string().optional(),
+});
+
+export type StreamResolveResponse = z.infer<typeof StreamResolveResponseSchema>;
+
+export const TrendingResponseSchema = z.object({
+  trending: z.array(TrackSchema).default([]),
+  viral: z.array(TrackSchema).default([]),
+  movieTracks: z.array(TrackSchema).default([]),
+  newReleases: z.array(TrackSchema).default([]),
+  topCharts: z.array(TrackSchema).default([]),
+  lastUpdated: z.union([z.string(), z.number(), z.null()]).optional(),
+});
+
+export type TrendingResponse = z.infer<typeof TrendingResponseSchema>;
+
+export const AlbumDetailsSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  artist: z.string().default(''),
+  artworkUrl: z.string().default(''),
+  year: z.string().optional(),
+  tracks: z.array(TrackSchema).default([]),
+});
+
+export type AlbumDetails = z.infer<typeof AlbumDetailsSchema>;
+
+export const PlaylistDetailsSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  description: z.string().default(''),
+  color: z.string().default('#D9A441'),
+  coverUrl: z.string().default(''),
+  tracks: z.array(TrackSchema).default([]),
+  count: z.number().optional(),
+});
+
+export type PlaylistDetails = z.infer<typeof PlaylistDetailsSchema>;
+
+export const PreferencesSchema = z.object({
+  theme: z.string().default('dark'),
+  accent: z.string().default('#D9A441'),
+  glass: z.number().default(42),
+  crossfade: z.number().default(4),
+  quality: z.string().default('Very high'),
+  suggestions: z.string().default('balanced'),
+  autoplay: z.boolean().default(true),
+  gapless: z.boolean().default(true),
+  normalize: z.boolean().default(true),
+  private: z.boolean().default(false),
+  reducedMotion: z.boolean().default(false),
+  compact: z.boolean().default(false),
+  volume: z.number().min(0).max(100).default(62),
+  language: z.string().default('malayalam'),
+  shuffle: z.boolean().default(false),
+  repeat: z.boolean().default(false),
+}).passthrough();
+
+export type UserPreferences = z.infer<typeof PreferencesSchema>;
+
+export const BootstrapResponseSchema = z.object({
+  tracks: z.array(TrackSchema).default([]),
+  favorites: z.array(z.string()).default([]),
+  likedSongs: z.array(TrackSchema).default([]),
+  history: z.array(TrackSchema).default([]),
+  preferences: PreferencesSchema.optional(),
+  library: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type BootstrapResponse = z.infer<typeof BootstrapResponseSchema>;

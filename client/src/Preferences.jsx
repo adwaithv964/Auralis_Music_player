@@ -79,6 +79,7 @@ export function Preferences({ prefs, setPrefs, onClose }) {
     { id: 'shortcuts',  label: '⌨️ Shortcuts',  icon: '⌨️' },
     { id: 'quality',    label: '📶 Quality',    icon: '📶' },
     { id: 'privacy',    label: '🔒 Privacy',    icon: '🔒' },
+    { id: 'about',      label: 'About',         icon: '' },
   ];
 
   return (
@@ -516,6 +517,22 @@ export function Preferences({ prefs, setPrefs, onClose }) {
                 />
               </PrefSection>
             </>
+          )}
+
+          {/* ── ABOUT ── */}
+          {activeTab === 'about' && (
+            <PrefSection title="About Auralis">
+              <div className="pref-row">
+                <div className="pref-row-left">
+                  <div className="pref-row-info">
+                    <span className="pref-row-title">Build version</span>
+                    <span className="pref-row-desc" data-testid="app-build-version">
+                      {typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </PrefSection>
           )}
 
         </div>
