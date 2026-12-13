@@ -35,4 +35,5 @@ export interface MusicProvider {
   album(id: string, signal?: AbortSignal): Promise<AlbumDetails | null>;
   playlist(id: string, signal?: AbortSignal): Promise<PlaylistDetails | null>;
   trending(language?: string, signal?: AbortSignal): Promise<TrendingResponse>;
+  lyrics?(id: string, signal?: AbortSignal): Promise<string[] | null>;
 }

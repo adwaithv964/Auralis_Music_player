@@ -1,0 +1,124 @@
+.wrap {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .wrap {
+    display: block;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 600;
+    background: var(--bg-surface);
+    border-top: 1px solid var(--border-strong);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .mini {
+    height: var(--mobile-mini-height);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 var(--space-3);
+    gap: var(--space-3);
+    border-bottom: 1px solid var(--border-hairline);
+    cursor: pointer;
+  }
+
+  .miniLeft {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    min-width: 0;
+    flex: 1;
+  }
+
+  .miniCover {
+    width: 40px;
+    height: 40px;
+    border-radius: 4px;
+    background: var(--bg-surface-elevated);
+    border: 1px solid var(--border-hairline);
+    object-fit: cover;
+    flex-shrink: 0;
+  }
+
+  .miniMeta {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .miniTitle {
+    font-size: var(--text-sm);
+    font-weight: 600;
+    line-height: var(--leading-ml);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .miniArtist {
+    font-size: 11px;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .miniActions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .playBtn {
+    width: 44px;
+    height: 44px;
+    border: none;
+    border-radius: 50%;
+    background: var(--accent);
+    color: var(--accent-ink);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .iconBtn {
+    width: 44px;
+    height: 44px;
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+  }
+
+  .tabs {
+    height: var(--mobile-nav-height);
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .tab {
+    min-height: var(--touch-target);
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    cursor: pointer;
+  }
+
+  .tabActive {
+    color: var(--accent);
+    font-weight: 600;
+  }
+}

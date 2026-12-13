@@ -1,0 +1,165 @@
+import { useMemo } from 'react';
+import { HeartIcon, PlayIcon, ShuffleIcon } from '../components/ui/Icons';
+import { VirtualTrackList } from '../components/ui/VirtualTrackList';
+import { api } from '../services/api';
+import { useLibraryStore, usePlayerStore, useQueueStore, useUiStore } from '../stores';
+import { artThumb } from '../utils/artwork';
+import styles from './Pages.module.css';
+
+interface PlaylistPageProps {
+  playlistId: string;
+}
+
+export function PlaylistPage({ playlistId }: PlaylistPageProps) {
+  const navigate = useUiStore((s) => s.navigate);
+  const playTrackList = useUiStore((s) => s.playTrackList);
+  const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const openContextMenu = useUiStore((s) => s.openContextMenu);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const playlists = useLibraryStore((s) => s.playlists);
+  const setPlaylists = useLibraryStore((s) => s.setPlaylists);
+  const likedSongs = useLibraryStore((s) => s.likedSongs);
+  const favorites = useLibraryStore((s) => s.favorites);
+
+  const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
+  const isPlaying = usePlayerStore((s) => s.status === 'playing');
+
+  const isLiked = playlistId === 'liked';
+  const playlist = useMemo(
+    () => (isLiked ? null : playlists.find((p) => p.id === playlistId) ?? null),
+    [isLiked, playlists, playlistId],
+  );
+
+  const tracks = isLiked ? likedSongs : playlist?.tracks ?? [];
+  const title = isLiked ? 'Liked Songs' : playlist?.name ?? 'Playlist';
+  const coverUrl = isLiked ? likedSongs[0]?.artworkUrl : playlist?.coverUrl || playlist?.tracks[0]?.artworkUrl;
+
+  if (!isLiked && !playlist) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.emptyState}>
+          Playlist not found.{' '}
+          <button type="button" className={styles.chip} onClick={() => navigate({ page: 'library' })}>
+            Back to Library
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const handleRename = async () => {
+    if (!playlist) return;
+    const nextName = window.prompt('Rename playlist:', playlist.name);
+    if (!nextName || !nextName.trim() || nextName.trim() === playlist.name) return;
+    try {
+      const { playlist: updated } = await api.updatePlaylist(playlist.id, { name: nextName.trim() });
+      setPlaylists(playlists.map((p) => (p.id === playlist.id ? { ...p, ...updated } : p)));
+      showToast(`Renamed to "${updated.name}"`);
+    } catch {
+      showToast('Could not rename playlist');
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!playlist) return;
+    if (!window.confirm(`Delete playlist "${playlist.name}"?`)) return;
+    try {
+      await api.deletePlaylist(playlist.id);
+      setPlaylists(playlists.filter((p) => p.id !== playlist.id));
+      showToast(`Deleted "${playlist.name}"`);
+      navigate({ page: 'library' });
+    } catch {
+      showToast('Could not delete playlist');
+    }
+  };
+
+  return (
+    <div className={styles.page}>
+      <header className={styles.detailHeader}>
+        {coverUrl ? (
+          <img src={artThumb(coverUrl)} alt={title} className={styles.detailArt} />
+        ) : (
+          <div
+            className={styles.detailArt}
+            style={{
+              display: 'grid',
+              placeItems: 'center',
+              color: 'var(--accent)',
+              background: 'var(--bg-elevated)',
+            }}
+          >
+            {isLiked ? (
+              <HeartIcon size={44} filled />
+            ) : (
+              <span style={{ fontFamily: 'var(--font-display)', fontSize: 40 }}>{title.slice(0, 1)}</span>
+            )}
+          </div>
+        )}
+
+        <div className={styles.detailMeta}>
+          <span className={styles.eyebrow}>{isLiked ? 'Collection' : 'Playlist'}</span>
+          <h1 className={styles.pageTitle}>{title}</h1>
+          <span className={styles.quickSub}>
+            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+          </span>
+
+          <div className={styles.detailActions}>
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              disabled={tracks.length === 0}
+              onClick={() => tracks[0] && void playTrackList(tracks, tracks[0])}
+            >
+              <PlayIcon size={16} />
+              <span>Play All</span>
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              disabled={tracks.length === 0}
+              onClick={() => {
+                if (!tracks.length) return;
+                useQueueStore.getState().setShuffle(true);
+                const pick = tracks[Math.floor(Math.random() * tracks.length)]!;
+                void playTrackList(tracks, pick);
+              }}
+            >
+              <ShuffleIcon size={16} />
+              <span>Shuffle</span>
+            </button>
+            {!isLiked && (
+              <>
+                <button type="button" className={styles.secondaryBtn} onClick={() => void handleRename()}>
+                  Rename
+                </button>
+                <button type="button" className={styles.secondaryBtn} onClick={() => void handleDelete()}>
+                  Delete
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {tracks.length === 0 ? (
+        <div className={styles.emptyState}>
+          No tracks in {title} yet. Use Search or any track&rsquo;s &ldquo;...&rdquo; menu to add songs.
+        </div>
+      ) : (
+        <VirtualTrackList
+          tracks={tracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          favorites={favorites}
+          onPlay={(t) => void playTrackList(tracks, t)}
+          onToggleLike={(t) => void toggleFavorite(t)}
+          onOpenMenu={(t, x, y) =>
+            openContextMenu({ track: t, x, y, playlistId: isLiked ? undefined : playlist?.id })
+          }
+          maxHeight={620}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,180 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronLeftIcon, PlayIcon, ShuffleIcon } from '../components/ui/Icons';
+import { VirtualTrackList } from '../components/ui/VirtualTrackList';
+import { MASTER_PROFILES } from '../engine/presets';
+import { musicProvider } from '../providers/jiosaavn';
+import type { Track } from '../providers/schemas';
+import { useLibraryStore, usePlayerStore, useQueueStore, useSettingsStore, useUiStore } from '../stores';
+import { artThumb } from '../utils/artwork';
+import styles from './Pages.module.css';
+
+interface AlbumPageProps {
+  albumId: string;
+}
+
+export function AlbumPage({ albumId }: AlbumPageProps) {
+  const navigate = useUiStore((s) => s.navigate);
+  const playTrackList = useUiStore((s) => s.playTrackList);
+  const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const openContextMenu = useUiStore((s) => s.openContextMenu);
+  const externalTracks = useUiStore((s) => s.externalTracks);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const likedSongs = useLibraryStore((s) => s.likedSongs);
+  const playHistory = useLibraryStore((s) => s.playHistory);
+  const localTracks = useLibraryStore((s) => s.localTracks);
+  const favorites = useLibraryStore((s) => s.favorites);
+
+  const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
+  const isPlaying = usePlayerStore((s) => s.status === 'playing');
+
+  const albumPresets = useSettingsStore((s) => s.albumPresets);
+  const defaultPresetId = useSettingsStore((s) => s.defaultPresetId);
+  const setAlbumPreset = useSettingsStore((s) => s.setAlbumPreset);
+
+  const [albumFetch, setAlbumFetch] = useState<{ key: string; tracks: Track[] }>({
+    key: '',
+    tracks: [],
+  });
+
+  const albumName = albumId.trim();
+  const albumKey = albumName.toLowerCase();
+  const loading = Boolean(albumName) && albumFetch.key !== albumKey;
+  const remoteTracks = useMemo(
+    () => (albumFetch.key === albumKey ? albumFetch.tracks : []),
+    [albumFetch, albumKey],
+  );
+
+  const knownTracks = useMemo(() => {
+    const merged = [...externalTracks, ...likedSongs, ...playHistory, ...localTracks];
+    const seen = new Set<string>();
+    return merged.filter((t) => {
+      if (seen.has(t.id)) return false;
+      seen.add(t.id);
+      return t.album?.trim().toLowerCase() === albumKey;
+    });
+  }, [externalTracks, likedSongs, playHistory, localTracks, albumKey]);
+
+  useEffect(() => {
+    if (!albumName) return;
+    const ctrl = new AbortController();
+    musicProvider
+      .search(albumName, { limit: 25, signal: ctrl.signal })
+      .then((res) => {
+        const filtered = res.tracks.filter(
+          (t) => t.album?.trim().toLowerCase() === albumKey,
+        );
+        setAlbumFetch({
+          key: albumKey,
+          tracks: filtered.length > 0 ? filtered : res.tracks.slice(0, 10),
+        });
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setAlbumFetch({ key: albumKey, tracks: [] });
+      });
+    return () => ctrl.abort();
+  }, [albumName, albumKey]);
+
+  const tracks = useMemo(() => {
+    const seen = new Set<string>();
+    const combined: Track[] = [];
+    for (const t of [...knownTracks, ...remoteTracks]) {
+      if (!seen.has(t.id)) {
+        seen.add(t.id);
+        combined.push(t);
+      }
+    }
+    return combined;
+  }, [knownTracks, remoteTracks]);
+
+  const coverUrl = tracks[0]?.artworkUrl ?? '';
+  const artist = tracks[0]?.artist ?? '';
+  const selectedPreset = albumPresets[albumKey] ?? defaultPresetId;
+
+  return (
+    <div className={styles.page}>
+      <button type="button" className={styles.chip} style={{ alignSelf: 'flex-start' }} onClick={() => navigate({ page: 'library' })}>
+        <ChevronLeftIcon size={16} />
+        <span>Back</span>
+      </button>
+
+      <header className={styles.detailHeader}>
+        {coverUrl ? (
+          <img src={artThumb(coverUrl)} alt={albumName} className={styles.detailArt} />
+        ) : (
+          <div className={styles.detailArt} />
+        )}
+        <div className={styles.detailMeta}>
+          <span className={styles.eyebrow}>Album</span>
+          <h1 className={styles.pageTitle}>{albumName}</h1>
+          {artist && <span className={styles.quickSub}>{artist}</span>}
+          <span className={styles.quickSub}>
+            {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
+          </span>
+
+          <div className={styles.detailActions}>
+            <button
+              type="button"
+              className={styles.primaryBtn}
+              disabled={tracks.length === 0}
+              onClick={() => tracks[0] && void playTrackList(tracks, tracks[0])}
+            >
+              <PlayIcon size={16} />
+              <span>Play Album</span>
+            </button>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              disabled={tracks.length === 0}
+              onClick={() => {
+                if (!tracks.length) return;
+                useQueueStore.getState().setShuffle(true);
+                const pick = tracks[Math.floor(Math.random() * tracks.length)]!;
+                void playTrackList(tracks, pick);
+              }}
+            >
+              <ShuffleIcon size={16} />
+              <span>Shuffle</span>
+            </button>
+
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+              <span style={{ color: 'var(--text-secondary)' }}>Album Preset:</span>
+              <select
+                aria-label="Sound preset for this album"
+                className={styles.sortSelect}
+                value={selectedPreset}
+                onChange={(e) => {
+                  setAlbumPreset(albumKey, e.target.value);
+                  showToast(`Saved album preset for "${albumName}"`);
+                }}
+              >
+                {MASTER_PROFILES.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+      </header>
+
+      {loading && tracks.length === 0 ? (
+        <div className={styles.emptyState}>Loading album tracks...</div>
+      ) : tracks.length === 0 ? (
+        <div className={styles.emptyState}>No tracks found for this album.</div>
+      ) : (
+        <VirtualTrackList
+          tracks={tracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          favorites={favorites}
+          onPlay={(t) => void playTrackList(tracks, t)}
+          onToggleLike={(t) => void toggleFavorite(t)}
+          onOpenMenu={(t, x, y) => openContextMenu({ track: t, x, y })}
+          maxHeight={620}
+        />
+      )}
+    </div>
+  );
+}

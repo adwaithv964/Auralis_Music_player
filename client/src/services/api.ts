@@ -1,0 +1,194 @@
+import {
+  BootstrapResponseSchema,
+  PlaylistDetailsSchema,
+  type BootstrapResponse,
+  type PlaylistDetails,
+  type Track,
+} from '../providers/schemas';
+import { z } from 'zod';
+
+let _token: string | null = null;
+let _refreshFn: (() => Promise<string>) | null = null;
+let _onLogout: (() => void) | null = null;
+
+export function setApiToken(
+  token: string | null,
+  refreshFn: (() => Promise<string>) | null,
+  onLogout: (() => void) | null,
+): void {
+  _token = token;
+  _refreshFn = refreshFn;
+  _onLogout = onLogout;
+}
+
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
+let _pendingRefreshPromise: Promise<string> | null = null;
+
+interface AuthFetchOptions extends RequestInit {
+  json?: unknown;
+}
+
+async function authFetch(url: string, options: AuthFetchOptions = {}, retry = true): Promise<Response> {
+  const headers: Record<string, string> = {
+    ...(options.headers as Record<string, string> | undefined),
+    ...(options.json !== undefined ? JSON_HEADERS : {}),
+    ...(_token ? { Authorization: `Bearer ${_token}` } : {}),
+  };
+  const body = options.json !== undefined ? JSON.stringify(options.json) : options.body;
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 20000);
+
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      headers,
+      body,
+      credentials: 'include',
+      signal: options.signal ?? controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error(`Request timed out: ${url}`, { cause: err });
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
+  if (res.status === 401 && retry && _refreshFn) {
+    try {
+      if (!_pendingRefreshPromise) {
+        _pendingRefreshPromise = _refreshFn().finally(() => {
+          _pendingRefreshPromise = null;
+        });
+      }
+      const newToken = await _pendingRefreshPromise;
+      _token = newToken;
+      return authFetch(url, options, false);
+    } catch {
+      _onLogout?.();
+      throw new Error('Session expired — please log in again');
+    }
+  }
+
+  return res;
+}
+
+const PlaylistsListSchema = z.object({
+  playlists: z.array(PlaylistDetailsSchema).default([]),
+});
+
+const FavoriteToggleResponseSchema = z.object({
+  favorites: z.array(z.string()).default([]),
+  likedSongs: z.array(z.unknown()).optional(),
+});
+
+export const api = {
+  async fetchBootstrap(): Promise<BootstrapResponse> {
+    const res = await authFetch('/api/bootstrap');
+    if (!res.ok) throw new Error(`Bootstrap failed: ${res.status}`);
+    const raw: unknown = await res.json();
+    return BootstrapResponseSchema.parse(raw);
+  },
+
+  async toggleFavorite(id: string, isFavorite: boolean, track: Track | null = null) {
+    const method = isFavorite ? 'DELETE' : 'PUT';
+    const options: AuthFetchOptions = { method };
+    if (!isFavorite && track) {
+      options.json = { track };
+    }
+    const res = await authFetch(`/api/favorites/${encodeURIComponent(id)}`, options);
+    if (!res.ok) throw new Error(`Favorite toggle failed: ${res.status}`);
+    const raw: unknown = await res.json();
+    return FavoriteToggleResponseSchema.parse(raw);
+  },
+
+  async updatePreferences(prefs: Record<string, unknown>) {
+    const res = await authFetch('/api/preferences', {
+      method: 'PATCH',
+      json: prefs,
+    });
+    if (!res.ok) throw new Error(`Preferences update failed: ${res.status}`);
+    return res.json() as Promise<{ preferences: Record<string, unknown> }>;
+  },
+
+  saveHistory(track: Track): void {
+    if (!track?.id) return;
+    void authFetch('/api/history', {
+      method: 'POST',
+      json: {
+        id: track.id,
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        artworkUrl: track.artworkUrl,
+        duration: track.duration,
+        genre: track.genre,
+        language: track.language,
+        sourceType: track.sourceType,
+      },
+    }).catch(() => {});
+  },
+
+  async getPlaylists(): Promise<{ playlists: PlaylistDetails[] }> {
+    const res = await authFetch('/api/playlists');
+    if (!res.ok) throw new Error(`Get playlists failed: ${res.status}`);
+    const raw: unknown = await res.json();
+    return PlaylistsListSchema.parse(raw);
+  },
+
+  async createPlaylist(payload: { name: string; description?: string; color?: string }) {
+    const res = await authFetch('/api/playlists', {
+      method: 'POST',
+      json: { color: '#D9A441', description: '', ...payload },
+    });
+    if (!res.ok) throw new Error(`Create playlist failed: ${res.status}`);
+    return res.json() as Promise<{ playlist: PlaylistDetails }>;
+  },
+
+  async updatePlaylist(id: string, payload: { name?: string; description?: string; color?: string }) {
+    const res = await authFetch(`/api/playlists/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      json: payload,
+    });
+    if (!res.ok) throw new Error(`Update playlist failed: ${res.status}`);
+    return res.json() as Promise<{ playlist: PlaylistDetails }>;
+  },
+
+  async deletePlaylist(id: string) {
+    const res = await authFetch(`/api/playlists/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) throw new Error(`Delete playlist failed: ${res.status}`);
+    return res.json() as Promise<{ ok: boolean }>;
+  },
+
+  async addToPlaylist(playlistId: string, track: Track) {
+    const res = await authFetch(`/api/playlists/${encodeURIComponent(playlistId)}/tracks`, {
+      method: 'POST',
+      json: { track },
+    });
+    if (!res.ok) throw new Error(`Add to playlist failed: ${res.status}`);
+    return res.json() as Promise<{ playlist: PlaylistDetails }>;
+  },
+
+  async removeFromPlaylist(playlistId: string, trackId: string) {
+    const res = await authFetch(
+      `/api/playlists/${encodeURIComponent(playlistId)}/tracks/${encodeURIComponent(trackId)}`,
+      { method: 'DELETE' },
+    );
+    if (!res.ok) throw new Error(`Remove from playlist failed: ${res.status}`);
+    return res.json() as Promise<{ playlist: PlaylistDetails }>;
+  },
+
+  async excludeTrack(trackId: string) {
+    const res = await authFetch('/api/excluded', {
+      method: 'POST',
+      json: { id: trackId },
+    });
+    if (!res.ok) throw new Error(`Exclude track failed: ${res.status}`);
+    return res.json() as Promise<{ excluded: string[] }>;
+  },
+};

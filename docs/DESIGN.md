@@ -24,22 +24,25 @@ Derived from [tokens.css](file:///c:/Projects/Music_Player/client/src/styles/tok
 - **Display Face:** `Fraunces` used strictly for the song title in Now Playing (nothing else).
 - **Malayalam Script Rules:** Minimum `line-height: 1.55` (`1.6` for headings and row titles) to protect conjunct ligatures (`chillu`, stacked consonants, vowel signs like `ൊ`, `ൗ`) from vertical clipping. Never use `overflow: hidden` without sufficient vertical padding on Malayalam lines.
 
-## 4. Layout Architecture
-- **Mobile First (`<= 768 px`):**
-  - Bottom tab bar (`Home`, `Search`, `Library`) with `44 px` minimum touch targets.
-  - Compact mini-player bar docked directly above the bottom tab bar.
-  - **Now Playing** opens as a full-screen sheet dismissed by swiping down or tapping collapse.
-- **Desktop (`> 768 px`):**
-  - Slim `72 px` left icon rail (`Home`, `Search`, `Library`, `Sound`, `Settings`).
-  - Central fluid content area (`max-width: 1120 px`).
-  - Optional slide-over **Queue** drawer (closed by default; **no permanent three-column dashboard**).
-  - Docked bottom player bar (`76 px` height) with transport, isolated progress clock, volume, and Sound sheet trigger.
-- **Lists:** Every track list uses dense **`56 px` rows** and is **virtualised** via `@tanstack/react-virtual` whenever length > 30.
-- **Home:** Compact greeting, Continue Listening, Language segmented control (`Malayalam` default, plus `Tamil`, `Hindi`, `English`, `All`), horizontally scrolling mood chips, and lazily loaded rails.
-- **Now Playing:** Default view shows artwork, title/artist/album, scrubber, transport, and Sound pill; **Music Video** is an opt-in tab inside Now Playing (off by default, thumbnail facade until tapped, destroyed on tab close).
-- **Sound Sheet vs Advanced Sound:**
-  - **Sound sheet (default):** Preset (6 favourites + "All presets"), Bass, Vocals, Space, Output device, Loudness match toggle. Plain labels, measured values only.
-  - **Advanced Sound (lazy chunk):** 10-band EQ, True Bass fine controls, spatial parameters, multiband toggle, and `OfflineAudioContext` diagnostics.
+## 4. Layout Architecture (Prototype C — Spotify Interaction Model + Quiet Listening Room)
+Chosen by the owner: combines the familiar Spotify spatial interaction model with Auralis's Warm Ink (`#14110F`), Bone (`#EFE7DA`), Turmeric (`#D9A441`), Fraunces display title, and Malayalam typography (`zero neon green, zero glow, zero backdrop-filter`).
+
+- **Mobile First (`<= 768 px`, verified at `390 px`):**
+  - Fixed bottom tab bar (`Home`, `Search`, `Library`) with `44 px` minimum touch targets.
+  - Compact mini-player docked directly above the bottom tab bar (artwork, title, artist, play/pause; tap opens full-screen **Now Playing** sheet).
+  - Full-screen **Now Playing** sheet (dismissed by swipe-down gesture or collapse button) with Sound trigger, Queue drawer/tab, opt-in Music Video tab, Sleep timer, and conditional Lyrics.
+- **Desktop (`> 768 px`, verified at `1440 px`):**
+  - **Left Sidebar (collapsible):** `Home`, `Search`, `Your Library` + collapsible rail mode; Library block inside sidebar holds `Playlists`, `Albums`, `Artists` filter chips and a sort menu (`Recent`, `Alphabetical`, `Count`).
+  - **Main Area:** Rounded `#1C1815` content panel with horizontally scrolling shelves (`5–6` cards per row, play button reveals on hover/focus).
+  - **Right Panel (toggleable):** Toggles between **Now Playing** details (art, Fraunces title, artist, album preset badge, next in queue, opt-in Music Video tab, conditional Lyrics) and **Queue** (drag-to-reorder + keyboard reorder). Closed or switched cleanly on demand.
+  - **Bottom Player Bar (3 zones, `76 px`):** Left (track + like heart + add-to-playlist), Center (shuffle, prev, play/pause, next, repeat above scrubber + isolated clock times), Right (Sound sheet trigger, Queue toggle, Sleep timer, Volume mute + slider, Fullscreen toggle).
+- **Lists:** Every track list uses dense **`56 px` rows** (`#`, cover `40×40`, title/artist, album, duration, hover/focus `...` menu) and is **virtualised** via `@tanstack/react-virtual` whenever length > 30.
+- **Home:** Malayalam first — language switch (`Malayalam` default, `Tamil`, `Hindi`, `English`, `All`), mood chips, quick-access grid, and `5–6` card horizontal shelves.
+- **Search:** Opens focused with `250 ms` debounced `AbortController` search; browse tiles by language and mood before typing; Top Result + Songs (`56 px` virtualised rows) + Albums + Artists on search.
+- **Sound Sheet & Advanced Sound:**
+  - **Sound sheet (default):** Preset (6 favourites + "All 18 presets"), **Remember preset per album** toggle, Bass, Vocals, Space, Output device, Loudness match, and one-tap link to **Advanced Sound** (`React.lazy` chunk: 10-band EQ, True Bass, spatial, multiband, `<= 15 Hz` spectrum & diagnostics). Show only measured values.
+- **Lyrics:** Shown **only** if JioSaavn provides real lyrics for the track (`lyrics.get`). Never render placeholder text as lyrics.
+- **Sleep Timer & Keyboard Shortcuts:** Countdown timer (`15m`, `30m`, `45m`, `60m`, `End of track`), `Space`, `Left/Right`, `Shift+Left/Right`, `M`, `/`, `F`, `Esc`.
 
 ## 5. Motion & Micro-interactions
 - Animate **only `transform` and `opacity`**, `150–250 ms` `ease-out`.

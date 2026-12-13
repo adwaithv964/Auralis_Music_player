@@ -1,0 +1,214 @@
+import { lazy, Suspense, useEffect } from 'react';
+import { auralisEngine } from '../../engine/AudioEngine';
+import { AlbumPage } from '../../pages/AlbumPage';
+import { HomePage } from '../../pages/HomePage';
+import { LibraryPage } from '../../pages/LibraryPage';
+import { PlaylistPage } from '../../pages/PlaylistPage';
+import { SearchPage } from '../../pages/SearchPage';
+import { SettingsPage } from '../../pages/SettingsPage';
+import { api } from '../../services/api';
+import { useLibraryStore, usePlaybackClockStore, usePlayerStore, useSettingsStore, useUiStore } from '../../stores';
+import { DEFAULT_ALBUM_PALETTE, extractAlbumPalette } from '../../utils/artwork';
+import { SoundSheet } from '../sound/SoundSheet';
+import { ContextMenu } from '../ui/ContextMenu';
+import { PlaylistPickerModal } from '../ui/PlaylistPickerModal';
+import { ToastBanner } from '../ui/ToastBanner';
+import styles from './AppShell.module.css';
+import { MobileNav } from './MobileNav';
+import { NowPlayingOverlay } from './NowPlayingOverlay';
+import { PlayerBar } from './PlayerBar';
+import { RightPanel } from './RightPanel';
+import { Sidebar } from './Sidebar';
+
+const AdvancedSoundPage = lazy(() => import('../../pages/AdvancedSoundPage'));
+
+export function AppShell() {
+  const route = useUiStore((s) => s.route);
+  const syncFromHash = useUiStore((s) => s.syncFromHash);
+  const navigate = useUiStore((s) => s.navigate);
+  const loadHomeData = useUiStore((s) => s.loadHomeData);
+  const showToast = useUiStore((s) => s.showToast);
+
+  const theme = useSettingsStore((s) => s.theme);
+  const useAlbumTint = useSettingsStore((s) => s.useAlbumTint);
+  const hydrateSettings = useSettingsStore((s) => s.hydrateSettings);
+
+  const currentTrackArtwork = usePlayerStore((s) => s.currentTrack?.artworkUrl);
+  const hydrateFromBootstrap = useLibraryStore((s) => s.hydrateFromBootstrap);
+  const setPlaylists = useLibraryStore((s) => s.setPlaylists);
+
+  // Sync hash navigation + wire engine toast messages
+  useEffect(() => {
+    syncFromHash();
+    const onHash = () => syncFromHash();
+    window.addEventListener('hashchange', onHash);
+    window.addEventListener('popstate', onHash);
+    const unsubToast = auralisEngine.onToast((msg) => showToast(msg));
+    return () => {
+      window.removeEventListener('hashchange', onHash);
+      window.removeEventListener('popstate', onHash);
+      unsubToast();
+    };
+  }, [syncFromHash, showToast]);
+
+  // Bootstrap MongoDB user library, playlists, preferences + load initial Malayalam/selected catalog
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      try {
+        const [bootRes, plRes] = await Promise.allSettled([
+          api.fetchBootstrap(),
+          api.getPlaylists(),
+        ]);
+        if (!active) return;
+
+        if (bootRes.status === 'fulfilled') {
+          hydrateFromBootstrap(bootRes.value);
+          hydrateSettings(null, bootRes.value.preferences);
+        }
+        if (plRes.status === 'fulfilled' && Array.isArray(plRes.value.playlists)) {
+          setPlaylists(plRes.value.playlists);
+        }
+      } catch {
+        // non-fatal on offline / preview boot
+      }
+      if (active) {
+        await loadHomeData(useSettingsStore.getState().language);
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [hydrateFromBootstrap, hydrateSettings, loadHomeData, setPlaylists]);
+
+  // Apply Dark / Light theme attribute
+  useEffect(() => {
+    const root = document.documentElement;
+    if (theme === 'light') {
+      root.setAttribute('data-theme', 'light');
+    } else {
+      root.removeAttribute('data-theme');
+    }
+  }, [theme]);
+
+  // One cached dominant colour per album applied cleanly to --accent / --now-tint
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!useAlbumTint || !currentTrackArtwork || theme === 'light') {
+      root.style.removeProperty('--now-tint');
+      root.style.removeProperty('--accent');
+      return;
+    }
+
+    let cancelled = false;
+    void extractAlbumPalette(currentTrackArtwork).then((palette) => {
+      if (cancelled) return;
+      root.style.setProperty('--now-tint', palette.surfaceTint || DEFAULT_ALBUM_PALETTE.surfaceTint);
+      root.style.setProperty('--accent', palette.accent || DEFAULT_ALBUM_PALETTE.accent);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentTrackArtwork, useAlbumTint, theme]);
+
+  // Global keyboard shortcuts (Space, Left/Right, Shift+Left/Right, M, /, F)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+
+      if (e.key === ' ') {
+        e.preventDefault();
+        if (usePlayerStore.getState().status === 'playing') {
+          auralisEngine.pause();
+        } else {
+          void auralisEngine.play();
+        }
+      } else if (e.key === '/') {
+        e.preventDefault();
+        navigate({ page: 'search' });
+      } else if (e.key === 'ArrowRight' && e.shiftKey) {
+        e.preventDefault();
+        void auralisEngine.next();
+      } else if (e.key === 'ArrowLeft' && e.shiftKey) {
+        e.preventDefault();
+        void auralisEngine.prev();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        if (usePlayerStore.getState().currentTrack) {
+          auralisEngine.seekToSeconds(usePlaybackClockStore.getState().elapsedSec + 10);
+        }
+      } else if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        if (usePlayerStore.getState().currentTrack) {
+          auralisEngine.seekToSeconds(Math.max(0, usePlaybackClockStore.getState().elapsedSec - 10));
+        }
+      } else if (e.key === 'm' || e.key === 'M') {
+        const st = useSettingsStore.getState();
+        st.updateSettings({ muted: !st.muted });
+      } else if (e.key === 'f' || e.key === 'F') {
+        const ui = useUiStore.getState();
+        ui.setFullscreenNowOpen(!ui.fullscreenNowOpen);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navigate]);
+
+  const renderPage = () => {
+    switch (route.page) {
+      case 'search':
+        return <SearchPage />;
+      case 'library':
+        return <LibraryPage />;
+      case 'playlist':
+        return <PlaylistPage playlistId={route.id ?? 'liked'} />;
+      case 'album':
+        return <AlbumPage albumId={route.id ?? ''} />;
+      case 'settings':
+        return <SettingsPage />;
+      case 'advanced':
+        return (
+          <Suspense fallback={<div style={{ padding: 24 }}>Loading Advanced Sound...</div>}>
+            <AdvancedSoundPage />
+          </Suspense>
+        );
+      default:
+        return <HomePage />;
+    }
+  };
+
+  return (
+    <div className={styles.shell}>
+      <a href="#main-content" className={styles.skipLink}>
+        Skip to content
+      </a>
+
+      <div className={styles.workspace}>
+        <Sidebar />
+        <main id="main-content" className={styles.main} tabIndex={-1}>
+          {renderPage()}
+        </main>
+        <RightPanel />
+      </div>
+
+      <PlayerBar />
+      <MobileNav />
+
+      <SoundSheet />
+      <NowPlayingOverlay />
+      <ContextMenu />
+      <PlaylistPickerModal />
+      <ToastBanner />
+    </div>
+  );
+}

@@ -52,19 +52,40 @@ export interface DspPreferences {
   earFatigueControl: number;
 }
 
+export interface SleepTimerState {
+  mode: 'off' | 'duration' | 'end_of_track';
+  endsAt: number | null;
+  label: string;
+}
+
 export interface SettingsState {
   theme: ThemeMode;
   accent: string;
+  useAlbumTint: boolean;
   language: string;
   volume: number;
   muted: boolean;
   crossfadeSec: number;
   gapless: boolean;
   videoCompanionEnabled: boolean;
+  rememberAlbumPreset: boolean;
+  defaultPresetId: string;
+  albumPresets: Record<string, string>;
+  sleepTimer: SleepTimerState;
   dsp: DspPreferences;
   appVersion: string;
-  updateSettings: (partial: Partial<Omit<SettingsState, 'dsp' | 'updateSettings' | 'updateDsp' | 'hydrateSettings'>>) => void;
+  updateSettings: (
+    partial: Partial<
+      Omit<
+        SettingsState,
+        'dsp' | 'updateSettings' | 'updateDsp' | 'hydrateSettings' | 'setAlbumPreset' | 'setSleepTimer' | 'cancelSleepTimer'
+      >
+    >,
+  ) => void;
   updateDsp: (partial: Partial<DspPreferences>) => void;
+  setAlbumPreset: (albumKey: string, presetId: string) => void;
+  setSleepTimer: (mode: SleepTimerState['mode'], minutes?: number) => void;
+  cancelSleepTimer: () => void;
   hydrateSettings: (legacy: MigratedLegacySettings | null, mongoPrefs?: Record<string, unknown>) => void;
 }
 
@@ -111,35 +132,110 @@ const DEFAULT_DSP: DspPreferences = {
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   theme: 'dark',
   accent: '#D9A441',
+  useAlbumTint: true,
   language: 'malayalam',
   volume: 62,
   muted: false,
   crossfadeSec: 0,
   gapless: true,
   videoCompanionEnabled: false,
+  rememberAlbumPreset: true,
+  defaultPresetId: 'reference',
+  albumPresets: {},
+  sleepTimer: { mode: 'off', endsAt: null, label: 'Off' },
   dsp: DEFAULT_DSP,
   appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev',
 
   updateSettings: (partial) => {
     set((state) => ({ ...state, ...partial }));
-    void saveSettingsToDb(get().dsp);
+    const st = get();
+    void saveSettingsToDb({
+      ...st.dsp,
+      albumPresets: st.albumPresets,
+      rememberAlbumPreset: st.rememberAlbumPreset,
+      defaultPresetId: st.defaultPresetId,
+    });
   },
 
   updateDsp: (partial) => {
     set((state) => ({
       dsp: { ...state.dsp, ...partial },
+      defaultPresetId: partial.activeProfile ?? state.defaultPresetId,
     }));
     const next = get().dsp;
     try {
-      localStorage.setItem('auralis:settings_v2', JSON.stringify({ schemaVersion: 2, ...next }));
+      localStorage.setItem(
+        'auralis:settings_v2',
+        JSON.stringify({
+          schemaVersion: 2,
+          ...next,
+          albumPresets: get().albumPresets,
+          rememberAlbumPreset: get().rememberAlbumPreset,
+          defaultPresetId: get().defaultPresetId,
+        }),
+      );
     } catch {
       // ignore quota errors
     }
-    void saveSettingsToDb(next);
+    void saveSettingsToDb({
+      ...next,
+      albumPresets: get().albumPresets,
+      rememberAlbumPreset: get().rememberAlbumPreset,
+      defaultPresetId: get().defaultPresetId,
+    });
   },
+
+  setAlbumPreset: (albumKey, presetId) => {
+    if (!albumKey) return;
+    set((state) => ({
+      albumPresets: { ...state.albumPresets, [albumKey]: presetId },
+    }));
+    const st = get();
+    try {
+      localStorage.setItem(
+        'auralis:settings_v2',
+        JSON.stringify({
+          schemaVersion: 2,
+          ...st.dsp,
+          albumPresets: st.albumPresets,
+          rememberAlbumPreset: st.rememberAlbumPreset,
+          defaultPresetId: st.defaultPresetId,
+        }),
+      );
+    } catch {
+      // ignore
+    }
+    void saveSettingsToDb({
+      ...st.dsp,
+      albumPresets: st.albumPresets,
+      rememberAlbumPreset: st.rememberAlbumPreset,
+      defaultPresetId: st.defaultPresetId,
+    });
+  },
+
+  setSleepTimer: (mode, minutes = 15) => {
+    if (mode === 'off') {
+      set({ sleepTimer: { mode: 'off', endsAt: null, label: 'Off' } });
+      return;
+    }
+    if (mode === 'end_of_track') {
+      set({ sleepTimer: { mode: 'end_of_track', endsAt: null, label: 'End of track' } });
+      return;
+    }
+    set({
+      sleepTimer: {
+        mode: 'duration',
+        endsAt: Date.now() + minutes * 60 * 1000,
+        label: `${minutes}m`,
+      },
+    });
+  },
+
+  cancelSleepTimer: () => set({ sleepTimer: { mode: 'off', endsAt: null, label: 'Off' } }),
 
   hydrateSettings: (legacy, mongoPrefs) => {
     set((state) => {
+      const legacyRecord = (legacy ?? {}) as Record<string, unknown>;
       const nextDsp: DspPreferences = {
         ...state.dsp,
         ...(legacy ? (legacy as Partial<DspPreferences>) : {}),
@@ -148,6 +244,19 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             ? legacy.eqBands.map(Number)
             : state.dsp.eqBands,
       };
+      const albumPresets =
+        typeof legacyRecord.albumPresets === 'object' && legacyRecord.albumPresets !== null
+          ? (legacyRecord.albumPresets as Record<string, string>)
+          : state.albumPresets;
+      const rememberAlbumPreset =
+        typeof legacyRecord.rememberAlbumPreset === 'boolean'
+          ? legacyRecord.rememberAlbumPreset
+          : state.rememberAlbumPreset;
+      const defaultPresetId =
+        typeof legacyRecord.defaultPresetId === 'string'
+          ? legacyRecord.defaultPresetId
+          : nextDsp.activeProfile || state.defaultPresetId;
+
       const theme = mongoPrefs?.theme === 'light' ? 'light' : state.theme;
       const language =
         typeof mongoPrefs?.language === 'string' && mongoPrefs.language && mongoPrefs.language !== 'english'
@@ -167,6 +276,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         volume,
         crossfadeSec,
         gapless,
+        albumPresets,
+        rememberAlbumPreset,
+        defaultPresetId,
         dsp: nextDsp,
       };
     });

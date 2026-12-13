@@ -248,6 +248,12 @@ export class AuralisAudioEngine {
       if (usePlayerStore.getState().status === 'playing') {
         void usePlayerStore.getState().persistNow();
       }
+      const sleep = useSettingsStore.getState().sleepTimer;
+      if (sleep.mode === 'duration' && sleep.endsAt && Date.now() >= sleep.endsAt) {
+        useSettingsStore.getState().cancelSleepTimer();
+        this.pause();
+        this.emitToast('Sleep timer paused playback');
+      }
     }, 5000);
 
     // Respect navigator.connection changes for adaptive quality ladder
@@ -333,6 +339,13 @@ export class AuralisAudioEngine {
       if (now - this.lastClockPushMs >= 240) {
         this.lastClockPushMs = now;
         usePlaybackClockStore.getState().setClock(cur, dur, bufferedAhead);
+        const sleep = useSettingsStore.getState().sleepTimer;
+        if (sleep.mode === 'duration' && sleep.endsAt && Date.now() >= sleep.endsAt) {
+          useSettingsStore.getState().cancelSleepTimer();
+          this.pause();
+          this.emitToast('Sleep timer paused playback');
+          return;
+        }
         if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && dur > 0) {
           try {
             navigator.mediaSession.setPositionState({
@@ -421,6 +434,13 @@ export class AuralisAudioEngine {
 
     audio.addEventListener('ended', () => {
       if (slot.id !== this.activeDeckId || this.isCrossfading) return;
+      const sleep = useSettingsStore.getState().sleepTimer;
+      if (sleep.mode === 'end_of_track') {
+        useSettingsStore.getState().cancelSleepTimer();
+        usePlayerStore.getState().setStatus('paused');
+        this.emitToast('Sleep timer paused at end of track');
+        return;
+      }
       void this.next({ autoAdvance: true });
     });
   }
@@ -601,6 +621,7 @@ export class AuralisAudioEngine {
 
     this.intelligence.reset(track.id);
     this.updateMediaSessionMetadata(track);
+    this.applyAlbumPresetForTrack(track);
 
     // Pause standby deck cleanly
     const standby = this.standbyDeck;
@@ -715,13 +736,35 @@ export class AuralisAudioEngine {
     if (prev) await this.playTrack(prev);
   }
 
-  setPreset(presetId: string): void {
+  setPreset(presetId: string, persistForCurrentAlbum = false): void {
     const preset = getPresetById(presetId);
+    const track = usePlayerStore.getState().currentTrack;
+    const albumKey = track?.album?.trim().toLowerCase();
     useSettingsStore.getState().updateDsp({
       activeProfile: preset.id,
       soundEngineEnabled: true,
       ...preset.dsp,
     });
+    if (persistForCurrentAlbum && albumKey && useSettingsStore.getState().rememberAlbumPreset) {
+      useSettingsStore.getState().setAlbumPreset(albumKey, preset.id);
+    }
+  }
+
+  private applyAlbumPresetForTrack(track: Track): void {
+    const st = useSettingsStore.getState();
+    if (!st.rememberAlbumPreset) return;
+    const albumKey = track.album?.trim().toLowerCase();
+    const targetPresetId = albumKey && st.albumPresets[albumKey] ? st.albumPresets[albumKey] : st.defaultPresetId;
+    if (!targetPresetId || targetPresetId === st.dsp.activeProfile) return;
+    const preset = getPresetById(targetPresetId);
+    // Apply preset parameters without overwriting defaultPresetId
+    useSettingsStore.setState((prev) => ({
+      dsp: {
+        ...prev.dsp,
+        activeProfile: preset.id,
+        ...preset.dsp,
+      },
+    }));
   }
 
   dispose(): void {

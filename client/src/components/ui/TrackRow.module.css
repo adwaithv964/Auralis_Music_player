@@ -1,0 +1,133 @@
+.row {
+  height: var(--row-height);
+  display: grid;
+  grid-template-columns: 32px 40px minmax(0, 1.4fr) minmax(0, 1fr) 44px 52px 44px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: pointer;
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.row:hover,
+.row:focus-within {
+  background: var(--bg-surface-hover);
+}
+
+.rowActive {
+  background: var(--bg-surface-elevated);
+}
+
+.num {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.rowActive .num {
+  color: var(--accent);
+  font-weight: 700;
+}
+
+.thumbWrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 4px;
+  overflow: hidden;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-hairline);
+}
+
+.thumb {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.main {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: var(--leading-ml);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.rowActive .title {
+  color: var(--accent);
+}
+
+.artist {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: var(--leading-ui);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.album {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  line-height: var(--leading-ml);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dur {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.actionBtn {
+  width: 44px;
+  height: 44px;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  border-radius: var(--radius-sm);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.row:hover .actionBtn,
+.row:focus-within .actionBtn,
+.actionVisible {
+  opacity: 1;
+}
+
+.actionLiked {
+  color: var(--accent);
+  opacity: 1;
+}
+
+@media (max-width: 768px) {
+  .row {
+    grid-template-columns: 40px minmax(0, 1fr) 44px 44px;
+    gap: var(--space-2);
+  }
+  .num,
+  .album,
+  .dur {
+    display: none;
+  }
+  .actionBtn {
+    opacity: 1;
+  }
+}

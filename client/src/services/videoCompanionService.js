@@ -21,7 +21,9 @@ function getLocalCache() {
 function setLocalCache(cache) {
   try {
     localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(cache));
-  } catch {}
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 let activeAbortController = null;
@@ -82,7 +84,7 @@ export async function fetchMusicVideoMatch(track) {
         if (prodFallback.ok) {
           resp = prodFallback;
         }
-      } catch (e) {
+      } catch {
         // network or CORS error on fallback, keep original resp
       }
     }

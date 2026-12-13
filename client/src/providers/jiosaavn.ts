@@ -375,6 +375,31 @@ export class JioSaavnProvider implements MusicProvider {
       signal,
     );
   }
+
+  async lyrics(id: string, signal?: AbortSignal): Promise<string[] | null> {
+    if (!id.startsWith('saavn-')) return null;
+    const cleanId = id.replace(/^saavn-/, '');
+    if (!cleanId) return null;
+    const cacheKey = `lyrics:${cleanId}`;
+    return this.swr(
+      cacheKey,
+      DETAIL_TTL_MS,
+      async () => {
+        const target = `https://www.jiosaavn.com/api.php?__call=lyrics.get&lyrics_id=${encodeURIComponent(cleanId)}&_format=json&_marker=0`;
+        const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
+        if (!res.ok) return null;
+        const data = (await res.json()) as { lyrics?: string };
+        if (!data?.lyrics || typeof data.lyrics !== 'string') return null;
+        const lines = decodeHtml(data.lyrics)
+          .replace(/<br\s*\/?>/gi, '\n')
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean);
+        return lines.length > 0 ? lines : null;
+      },
+      signal,
+    );
+  }
 }
 
 export const musicProvider: MusicProvider = new JioSaavnProvider();

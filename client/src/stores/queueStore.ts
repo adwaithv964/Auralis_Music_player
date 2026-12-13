@@ -13,6 +13,7 @@ export interface QueueState {
   enqueue: (track: Track) => void;
   enqueueNext: (track: Track) => void;
   removeFromQueue: (trackId: string) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
@@ -47,6 +48,24 @@ export const useQueueStore = create<QueueState>((set, get) => ({
 
   removeFromQueue: (trackId) =>
     set((state) => ({ queue: state.queue.filter((t) => t.id !== trackId) })),
+
+  reorderQueue: (fromIndex, toIndex) =>
+    set((state) => {
+      if (
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= state.queue.length ||
+        toIndex >= state.queue.length ||
+        fromIndex === toIndex
+      ) {
+        return state;
+      }
+      const next = [...state.queue];
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) return state;
+      next.splice(toIndex, 0, moved);
+      return { queue: next };
+    }),
 
   clearQueue: () => set({ queue: [] }),
 

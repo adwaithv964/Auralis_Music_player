@@ -20,10 +20,11 @@
   --text-secondary: rgba(239, 231, 218, 0.72);
   --text-muted: rgba(239, 231, 218, 0.56);
 
-  /* Accent (Muted Turmeric default; tracks dynamic album tint when active) */
+  /* Accent (Muted Turmeric default; tracks cached album dominant tint when active) */
   --accent: #D9A441;
   --accent-ink: #14110F;
   --accent-tint: rgba(217, 164, 65, 0.14);
+  --now-tint: #231C16;
 
   /* Semantic */
   --status-ok: #7FB069;
@@ -31,8 +32,8 @@
   --status-error: #D96B52;
 
   /* Typography */
-  --font-sans: 'Instrument Sans', 'Noto Sans Malayalam', 'Anek Malayalam', system-ui, -apple-system, sans-serif;
-  --font-display: 'Fraunces', 'Noto Sans Malayalam', Georgia, serif;
+  --font-sans: 'Instrument Sans Variable', 'Noto Sans Malayalam Variable', system-ui, -apple-system, sans-serif;
+  --font-display: 'Fraunces Variable', 'Noto Sans Malayalam Variable', Georgia, serif;
   --font-mono: ui-monospace, 'SFMono-Regular', Consolas, monospace;
 
   --text-xs: 0.75rem;    /* 12px */
@@ -43,9 +44,17 @@
   --text-2xl: 2rem;      /* 32px */
 
   /* Malayalam-safe line-heights (>= 1.5 for ligatures and ascenders/descenders) */
-  --leading-ui: 1.5;
+  --leading-ui: 1.55;
   --leading-ml: 1.6;
-  --leading-tight: 1.25;
+  --leading-tight: 1.3;
+
+  /* Surface aliases */
+  --bg-elevated: var(--bg-surface-elevated);
+  --bg-highlight: var(--bg-surface-hover);
+  --border-subtle: var(--border-hairline);
+  --success: var(--status-ok);
+  --danger: var(--status-error);
+  --font-ml: 'Noto Sans Malayalam Variable', 'Instrument Sans Variable', system-ui, sans-serif;
 
   /* Spacing scale (4px base) */
   --space-1: 4px;
@@ -75,8 +84,12 @@
 
   /* Layout */
   --row-height: 56px;
-  --nav-rail-width: 72px;
+  --sidebar-width: 244px;
+  --sidebar-collapsed: 72px;
+  --right-panel-width: 320px;
   --player-bar-height: 76px;
+  --mobile-nav-height: 58px;
+  --mobile-mini-height: 58px;
 }
 
 /* Optional Light Theme: Warm Paper */
@@ -96,6 +109,7 @@
   --accent: #A47218;
   --accent-ink: #F6F1E8;
   --accent-tint: rgba(164, 114, 24, 0.12);
+  --now-tint: #E5DCCD;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -105,7 +119,6 @@
   }
 }
 
-/* Visible focus rings */
 :focus-visible {
   outline: var(--focus-ring);
   outline-offset: var(--focus-offset);
