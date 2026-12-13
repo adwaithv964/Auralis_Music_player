@@ -25,6 +25,7 @@ import './index.css';
 
 // Lazy-load AppShell so unauthenticated visitors only load the small auth bundle
 const AppShell = lazy(() => import('./AppShell').then(m => ({ default: m.AppShell })));
+const EngineTestPage = lazy(() => import('./pages/EngineTestPage').then(m => ({ default: m.EngineTestPage })));
 
 function LoadingSpinner() {
   return (
@@ -84,6 +85,11 @@ function AuthGate() {
 }
 
 export default function App() {
+  const isEngineTest =
+    typeof window !== 'undefined' &&
+    (new URLSearchParams(window.location.search).get('e2e') === '1' ||
+      window.location.hash === '#engine-test');
+
   const [updateReady, setUpdateReady] = useState(false);
   const reloadFnRef = useRef(null);
 
@@ -112,7 +118,13 @@ export default function App() {
 
   return (
     <AuthProvider>
-      <AuthGate />
+      {isEngineTest ? (
+        <Suspense fallback={<LoadingSpinner />}>
+          <EngineTestPage />
+        </Suspense>
+      ) : (
+        <AuthGate />
+      )}
       <UpdateToast
         visible={updateReady}
         onReload={async () => {
