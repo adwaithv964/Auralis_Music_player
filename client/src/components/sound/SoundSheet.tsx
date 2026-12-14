@@ -90,7 +90,7 @@ export function SoundSheet() {
           <div className={styles.titleGroup}>
             <h2 className={styles.title}>Sound</h2>
             <p className={styles.subtitle}>
-              {dsp.soundEngineEnabled ? `Active: ${activePreset.name}` : 'Bypassed — direct deck path'}
+              {dsp.soundEngineEnabled ? `Active: ${activePreset.name}` : 'Bypassed — original audio'}
             </p>
           </div>
           <button
@@ -104,32 +104,7 @@ export function SoundSheet() {
         </header>
 
         <div className={styles.body}>
-          {/* Master Engine Toggle */}
-          <div className={styles.rowCard}>
-            <div className={styles.rowLabel}>
-              <span className={styles.rowTitle}>Audio Processing</span>
-              <span className={styles.rowDesc}>29-node graph with look-ahead limiter</span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={dsp.soundEngineEnabled}
-              aria-label="Toggle audio processing"
-              className={styles.switchBtn}
-              onClick={() =>
-                updateDsp({
-                  soundEngineEnabled: !dsp.soundEngineEnabled,
-                  overallProcessingEnabled: !dsp.soundEngineEnabled,
-                })
-              }
-            >
-              <span className={`${styles.switchTrack} ${dsp.soundEngineEnabled ? styles.switchTrackOn : ''}`}>
-                <span className={styles.switchThumb} />
-              </span>
-            </button>
-          </div>
-
-          {/* Preset Picker */}
+          {/* 1. Preset */}
           <div>
             <div className={styles.sectionHeader}>
               <h3 className={styles.sectionTitle}>Preset</h3>
@@ -165,7 +140,157 @@ export function SoundSheet() {
             </div>
           </div>
 
-          {/* Per-album Preset Memory */}
+          {/* 2. Bass */}
+          <div className={styles.sliderBlock}>
+            <div className={styles.sliderTop}>
+              <label htmlFor="sound-bass">Bass</label>
+              <span className={styles.sliderVal}>
+                {dsp.deepBass > 0 ? `+${dsp.deepBass.toFixed(1)}` : dsp.deepBass.toFixed(1)} dB
+              </span>
+            </div>
+            <input
+              id="sound-bass"
+              type="range"
+              className={styles.range}
+              min={-6}
+              max={10}
+              step={0.5}
+              value={dsp.deepBass}
+              onChange={(e) =>
+                updateDsp({
+                  soundEngineEnabled: true,
+                  deepBass: Number(e.target.value),
+                })
+              }
+            />
+          </div>
+
+          {/* 3. Vocals */}
+          <div className={styles.sliderBlock}>
+            <div className={styles.sliderTop}>
+              <label htmlFor="sound-vocals">Vocals</label>
+              <span className={styles.sliderVal}>
+                {dsp.vocalClarity > 0 ? `+${dsp.vocalClarity.toFixed(1)}` : dsp.vocalClarity.toFixed(1)} dB
+              </span>
+            </div>
+            <input
+              id="sound-vocals"
+              type="range"
+              className={styles.range}
+              min={-4}
+              max={8}
+              step={0.5}
+              value={dsp.vocalClarity}
+              onChange={(e) =>
+                updateDsp({
+                  soundEngineEnabled: true,
+                  vocalClarity: Number(e.target.value),
+                })
+              }
+            />
+          </div>
+
+          {/* 4. Space */}
+          <div className={styles.sliderBlock}>
+            <div className={styles.sliderTop}>
+              <label htmlFor="sound-space">Space</label>
+              <span className={styles.sliderVal}>
+                {dsp.spatialEnabled ? `${spaceValue}%` : 'Off'}
+              </span>
+            </div>
+            <input
+              id="sound-space"
+              type="range"
+              className={styles.range}
+              min={0}
+              max={100}
+              step={5}
+              value={Math.max(0, Math.min(100, spaceValue))}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (v === 0) {
+                  updateDsp({ spatialEnabled: false, stereoWidth: 1.0, spatialDepth: 0 });
+                } else {
+                  updateDsp({
+                    soundEngineEnabled: true,
+                    spatialEnabled: true,
+                    stereoWidth: 0.8 + v / 100,
+                    spatialDepth: Math.round((v / 100) * 60),
+                  });
+                }
+              }}
+            />
+          </div>
+
+          {/* 5. Output */}
+          <div className={styles.sliderBlock}>
+            <label htmlFor="sound-output" className={styles.sectionTitle}>
+              Output
+            </label>
+            <select
+              id="sound-output"
+              className={styles.select}
+              value={dsp.deviceProfile}
+              onChange={(e) =>
+                updateDsp({
+                  soundEngineEnabled: true,
+                  deviceProfile: e.target.value,
+                })
+              }
+            >
+              {DEVICE_PROFILES.map((dev) => (
+                <option key={dev.id} value={dev.id}>
+                  {dev.name} ({dev.type})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 6. Loudness match */}
+          <div className={styles.rowCard}>
+            <div className={styles.rowLabel}>
+              <span className={styles.rowTitle}>Loudness match</span>
+              <span className={styles.rowDesc}>Consistent volume across tracks and presets</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dsp.loudnessMatch}
+              aria-label="Toggle loudness match"
+              className={styles.switchBtn}
+              onClick={() => updateDsp({ loudnessMatch: !dsp.loudnessMatch })}
+            >
+              <span className={`${styles.switchTrack} ${dsp.loudnessMatch ? styles.switchTrackOn : ''}`}>
+                <span className={styles.switchThumb} />
+              </span>
+            </button>
+          </div>
+
+          {/* Sound processing & per-album preset toggles */}
+          <div className={styles.rowCard}>
+            <div className={styles.rowLabel}>
+              <span className={styles.rowTitle}>Sound processing</span>
+              <span className={styles.rowDesc}>Apply presets and tonal adjustments</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={dsp.soundEngineEnabled}
+              aria-label="Toggle sound processing"
+              className={styles.switchBtn}
+              onClick={() =>
+                updateDsp({
+                  soundEngineEnabled: !dsp.soundEngineEnabled,
+                  overallProcessingEnabled: !dsp.soundEngineEnabled,
+                })
+              }
+            >
+              <span className={`${styles.switchTrack} ${dsp.soundEngineEnabled ? styles.switchTrackOn : ''}`}>
+                <span className={styles.switchThumb} />
+              </span>
+            </button>
+          </div>
+
           <div className={styles.rowCard}>
             <div className={styles.rowLabel}>
               <span className={styles.rowTitle}>Remember preset per album</span>
@@ -174,7 +299,7 @@ export function SoundSheet() {
                   ? savedAlbumPresetId
                     ? `Saved "${getPresetById(savedAlbumPresetId).name}" for ${currentTrack.album}`
                     : `Auto-apply preset next time you play ${currentTrack.album}`
-                  : 'Stores chosen preset per album title'}
+                  : 'Stores chosen preset per album'}
               </span>
             </div>
             <button
@@ -207,138 +332,15 @@ export function SoundSheet() {
             </div>
           )}
 
-          {/* Bass */}
-          <div className={styles.sliderBlock}>
-            <div className={styles.sliderTop}>
-              <label htmlFor="sound-bass">Bass</label>
-              <span className={styles.sliderVal}>
-                {dsp.deepBass > 0 ? `+${dsp.deepBass.toFixed(1)}` : dsp.deepBass.toFixed(1)} dB
-              </span>
+          {/* Technical telemetry hidden under collapsed Diagnostics */}
+          <details className={styles.diagnostics}>
+            <summary className={styles.diagnosticsSummary}>Diagnostics</summary>
+            <div className={styles.metricsStrip} aria-label="Measured limiter telemetry">
+              <span>Graph {metrics.nodeCount}/30 nodes</span>
+              <span>Peak {metrics.peakDb.toFixed(1)} dBFS</span>
+              <span>Limiter {metrics.gainReductionDb.toFixed(1)} dB (-0.5 ceil)</span>
             </div>
-            <input
-              id="sound-bass"
-              type="range"
-              className={styles.range}
-              min={-6}
-              max={10}
-              step={0.5}
-              value={dsp.deepBass}
-              onChange={(e) =>
-                updateDsp({
-                  soundEngineEnabled: true,
-                  deepBass: Number(e.target.value),
-                })
-              }
-            />
-          </div>
-
-          {/* Vocals */}
-          <div className={styles.sliderBlock}>
-            <div className={styles.sliderTop}>
-              <label htmlFor="sound-vocals">Vocals</label>
-              <span className={styles.sliderVal}>
-                {dsp.vocalClarity > 0 ? `+${dsp.vocalClarity.toFixed(1)}` : dsp.vocalClarity.toFixed(1)} dB
-              </span>
-            </div>
-            <input
-              id="sound-vocals"
-              type="range"
-              className={styles.range}
-              min={-4}
-              max={8}
-              step={0.5}
-              value={dsp.vocalClarity}
-              onChange={(e) =>
-                updateDsp({
-                  soundEngineEnabled: true,
-                  vocalClarity: Number(e.target.value),
-                })
-              }
-            />
-          </div>
-
-          {/* Space */}
-          <div className={styles.sliderBlock}>
-            <div className={styles.sliderTop}>
-              <label htmlFor="sound-space">Space</label>
-              <span className={styles.sliderVal}>
-                {dsp.spatialEnabled ? `${spaceValue}%` : 'Off'}
-              </span>
-            </div>
-            <input
-              id="sound-space"
-              type="range"
-              className={styles.range}
-              min={0}
-              max={100}
-              step={5}
-              value={Math.max(0, Math.min(100, spaceValue))}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (v === 0) {
-                  updateDsp({ spatialEnabled: false, stereoWidth: 1.0, spatialDepth: 0 });
-                } else {
-                  updateDsp({
-                    soundEngineEnabled: true,
-                    spatialEnabled: true,
-                    stereoWidth: 0.8 + v / 100,
-                    spatialDepth: Math.round((v / 100) * 60),
-                  });
-                }
-              }}
-            />
-          </div>
-
-          {/* Output device */}
-          <div className={styles.sliderBlock}>
-            <label htmlFor="sound-output" className={styles.sectionTitle}>
-              Output device
-            </label>
-            <select
-              id="sound-output"
-              className={styles.select}
-              value={dsp.deviceProfile}
-              onChange={(e) =>
-                updateDsp({
-                  soundEngineEnabled: true,
-                  deviceProfile: e.target.value,
-                })
-              }
-            >
-              {DEVICE_PROFILES.map((dev) => (
-                <option key={dev.id} value={dev.id}>
-                  {dev.name} ({dev.type})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Loudness match */}
-          <div className={styles.rowCard}>
-            <div className={styles.rowLabel}>
-              <span className={styles.rowTitle}>Loudness match</span>
-              <span className={styles.rowDesc}>Consistent output across tracks and presets</span>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={dsp.loudnessMatch}
-              aria-label="Toggle loudness match"
-              className={styles.switchBtn}
-              onClick={() => updateDsp({ loudnessMatch: !dsp.loudnessMatch })}
-            >
-              <span className={`${styles.switchTrack} ${dsp.loudnessMatch ? styles.switchTrackOn : ''}`}>
-                <span className={styles.switchThumb} />
-              </span>
-            </button>
-          </div>
-
-          {/* Honest measured telemetry */}
-          <div className={styles.metricsStrip} aria-label="Measured limiter telemetry">
-            <span>Graph {metrics.nodeCount}/30 nodes</span>
-            <span>Peak {metrics.peakDb.toFixed(1)} dBFS</span>
-            <span>Limiter {metrics.gainReductionDb.toFixed(1)} dB (-0.5 ceil)</span>
-          </div>
+          </details>
         </div>
 
         <footer className={styles.footer}>
@@ -351,7 +353,7 @@ export function SoundSheet() {
             }}
           >
             <SlidersIcon size={18} />
-            <span>Advanced Sound &amp; 10-band EQ</span>
+            <span>Advanced</span>
           </button>
         </footer>
       </section>

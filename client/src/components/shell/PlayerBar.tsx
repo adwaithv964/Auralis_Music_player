@@ -8,7 +8,7 @@ import {
   useSettingsStore,
   useUiStore,
 } from '../../stores';
-import { artThumb, formatTime } from '../../utils/artwork';
+import { artThumb, cleanTrackTitle, formatTime } from '../../utils/artwork';
 import {
   ExpandIcon,
   HeartIcon,
@@ -106,9 +106,10 @@ export function PlayerBar() {
               <button
                 type="button"
                 className={styles.titleBtn}
+                title={currentTrack.title}
                 onClick={() => toggleRightPanel('now')}
               >
-                {currentTrack.title}
+                {cleanTrackTitle(currentTrack.title)}
               </button>
               <span className={styles.artist}>{currentTrack.artist}</span>
             </div>

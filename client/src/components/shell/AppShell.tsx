@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { auralisEngine } from '../../engine/AudioEngine';
 import { AlbumPage } from '../../pages/AlbumPage';
+import { ArtistPage } from '../../pages/ArtistPage';
 import { HomePage } from '../../pages/HomePage';
 import { LibraryPage } from '../../pages/LibraryPage';
 import { PlaylistPage } from '../../pages/PlaylistPage';
@@ -19,6 +20,7 @@ import { NowPlayingOverlay } from './NowPlayingOverlay';
 import { PlayerBar } from './PlayerBar';
 import { RightPanel } from './RightPanel';
 import { Sidebar } from './Sidebar';
+import { TopBar } from './TopBar';
 
 const AdvancedSoundPage = lazy(() => import('../../pages/AdvancedSoundPage'));
 
@@ -30,8 +32,15 @@ export function AppShell() {
   const showToast = useUiStore((s) => s.showToast);
 
   const theme = useSettingsStore((s) => s.theme);
-  const useAlbumTint = useSettingsStore((s) => s.useAlbumTint);
+  const accentMode = useSettingsStore((s) => s.accentMode);
+  const density = useSettingsStore((s) => s.density);
+  const cardSize = useSettingsStore((s) => s.cardSize);
+  const reducedMotion = useSettingsStore((s) => s.reducedMotion);
   const hydrateSettings = useSettingsStore((s) => s.hydrateSettings);
+  const [systemPrefersLight, setSystemPrefersLight] = useState(
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-color-scheme: light)').matches),
+  );
+  const resolvedTheme = theme === 'system' ? (systemPrefersLight ? 'light' : 'dark') : theme;
 
   const currentTrackArtwork = usePlayerStore((s) => s.currentTrack?.artworkUrl);
   const hydrateFromBootstrap = useLibraryStore((s) => s.hydrateFromBootstrap);
@@ -110,20 +119,53 @@ export function AppShell() {
     };
   }, [hydrateFromBootstrap, hydrateSettings, loadHomeData, setPlaylists]);
 
-  // Apply Dark / Light theme attribute
+  // Listen to OS theme preference when theme === 'system'
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: light)');
+    const onChange = (e: MediaQueryListEvent) => setSystemPrefersLight(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Apply Dark / Light theme, density, cardSize, reducedMotion, and accent preset attributes
   useEffect(() => {
     const root = document.documentElement;
-    if (theme === 'light') {
+    if (resolvedTheme === 'light') {
       root.setAttribute('data-theme', 'light');
     } else {
       root.removeAttribute('data-theme');
     }
-  }, [theme]);
 
-  // One cached dominant colour per album applied cleanly to --accent / --now-tint
+    if (density === 'compact') {
+      root.setAttribute('data-density', 'compact');
+    } else {
+      root.removeAttribute('data-density');
+    }
+
+    if (cardSize !== 'medium') {
+      root.setAttribute('data-card-size', cardSize);
+    } else {
+      root.removeAttribute('data-card-size');
+    }
+
+    if (reducedMotion) {
+      root.setAttribute('data-reduced-motion', 'true');
+    } else {
+      root.removeAttribute('data-reduced-motion');
+    }
+
+    if (accentMode !== 'artwork') {
+      root.setAttribute('data-accent', accentMode);
+    } else {
+      root.removeAttribute('data-accent');
+    }
+  }, [resolvedTheme, density, cardSize, reducedMotion, accentMode]);
+
+  // One cached dominant colour per album applied cleanly to --accent / --now-tint when accentMode === 'artwork'
   useEffect(() => {
     const root = document.documentElement;
-    if (!useAlbumTint || !currentTrackArtwork || theme === 'light') {
+    if (accentMode !== 'artwork' || !currentTrackArtwork || resolvedTheme === 'light') {
       root.style.removeProperty('--now-tint');
       root.style.removeProperty('--accent');
       return;
@@ -138,7 +180,7 @@ export function AppShell() {
     return () => {
       cancelled = true;
     };
-  }, [currentTrackArtwork, useAlbumTint, theme]);
+  }, [currentTrackArtwork, accentMode, resolvedTheme]);
 
   // Global keyboard shortcuts (Space, Left/Right, Shift+Left/Right, M, /, F)
   useEffect(() => {
@@ -202,6 +244,8 @@ export function AppShell() {
         return <PlaylistPage playlistId={route.id ?? 'liked'} />;
       case 'album':
         return <AlbumPage albumId={route.id ?? ''} />;
+      case 'artist':
+        return <ArtistPage artistName={route.id ?? ''} />;
       case 'settings':
         return <SettingsPage />;
       case 'advanced':
@@ -224,6 +268,7 @@ export function AppShell() {
       <div className={styles.workspace}>
         <Sidebar />
         <main id="main-content" className={styles.main} tabIndex={-1}>
+          <TopBar />
           {isOffline && (
             <div
               role="status"

@@ -11,20 +11,26 @@
   width: 100%;
   min-width: 0;
   transition: background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
+    border-color var(--motion-fast) var(--ease-out),
+    transform var(--motion-fast) var(--ease-out);
 }
 
 .card:hover,
 .card:focus-within {
   background: var(--bg-surface-elevated);
   border-color: var(--border-hairline);
+  transform: translateY(-2px);
+}
+
+.card:active {
+  transform: translateY(0);
 }
 
 .artWrap {
   position: relative;
   width: 100%;
   aspect-ratio: 1;
-  border-radius: var(--radius-sm);
+  border-radius: 8px;
   overflow: hidden;
   background: var(--bg-surface-elevated);
   border: 1px solid var(--border-hairline);

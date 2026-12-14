@@ -2,7 +2,11 @@ import { create } from 'zustand';
 import { saveSettingsToDb } from '../persistence/db';
 import type { MigratedLegacySettings } from '../persistence/migrate';
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type AccentMode = 'artwork' | 'turmeric' | 'terracotta' | 'sage' | 'slate';
+export type DensityMode = 'comfortable' | 'compact';
+export type CardSizeMode = 'small' | 'medium' | 'large';
+export type DefaultRightPanelMode = 'now' | 'queue' | 'closed';
 export type SpatialMode = 'stereo' | 'wide' | 'headphone_spatial' | 'crossfeed' | 'cinematic' | 'speaker';
 export type IntensityMode = 'natural' | 'balanced' | 'powerful' | 'extreme';
 
@@ -60,8 +64,14 @@ export interface SleepTimerState {
 
 export interface SettingsState {
   theme: ThemeMode;
+  accentMode: AccentMode;
   accent: string;
   useAlbumTint: boolean;
+  density: DensityMode;
+  cardSize: CardSizeMode;
+  reducedMotion: boolean;
+  defaultRightPanel: DefaultRightPanelMode;
+  defaultSidebarCollapsed: boolean;
   language: string;
   volume: number;
   muted: boolean;
@@ -129,11 +139,63 @@ const DEFAULT_DSP: DspPreferences = {
   earFatigueControl: 1.5,
 };
 
+const APPEARANCE_LS_KEY = 'auralis:appearance_v1';
+
+interface PersistedAppearance {
+  theme?: ThemeMode;
+  accentMode?: AccentMode;
+  useAlbumTint?: boolean;
+  density?: DensityMode;
+  cardSize?: CardSizeMode;
+  reducedMotion?: boolean;
+  defaultRightPanel?: DefaultRightPanelMode;
+  defaultSidebarCollapsed?: boolean;
+  language?: string;
+}
+
+function readAppearanceFromLs(): PersistedAppearance {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(APPEARANCE_LS_KEY) : null;
+    if (!raw) return {};
+    return JSON.parse(raw) as PersistedAppearance;
+  } catch {
+    return {};
+  }
+}
+
+function writeAppearanceToLs(st: SettingsState): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const payload: PersistedAppearance = {
+      theme: st.theme,
+      accentMode: st.accentMode,
+      useAlbumTint: st.useAlbumTint,
+      density: st.density,
+      cardSize: st.cardSize,
+      reducedMotion: st.reducedMotion,
+      defaultRightPanel: st.defaultRightPanel,
+      defaultSidebarCollapsed: st.defaultSidebarCollapsed,
+      language: st.language,
+    };
+    localStorage.setItem(APPEARANCE_LS_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+const initialAppearance = readAppearanceFromLs();
+
 export const useSettingsStore = create<SettingsState>((set, get) => ({
-  theme: 'dark',
+  theme: initialAppearance.theme ?? 'dark',
+  accentMode: initialAppearance.accentMode ?? 'artwork',
   accent: '#D9A441',
-  useAlbumTint: true,
-  language: 'malayalam',
+  useAlbumTint: initialAppearance.useAlbumTint ?? true,
+  density: initialAppearance.density ?? 'comfortable',
+  cardSize: initialAppearance.cardSize ?? 'medium',
+  reducedMotion: initialAppearance.reducedMotion ?? false,
+  defaultRightPanel: initialAppearance.defaultRightPanel ?? 'now',
+  defaultSidebarCollapsed: initialAppearance.defaultSidebarCollapsed ?? false,
+  language: initialAppearance.language ?? 'Malayalam',
   volume: 62,
   muted: false,
   crossfadeSec: 0,
@@ -147,8 +209,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev',
 
   updateSettings: (partial) => {
-    set((state) => ({ ...state, ...partial }));
+    set((state) => {
+      const next = { ...state, ...partial };
+      if (partial.accentMode !== undefined) {
+        next.useAlbumTint = partial.accentMode === 'artwork';
+      } else if (partial.useAlbumTint !== undefined) {
+        next.accentMode = partial.useAlbumTint ? 'artwork' : state.accentMode === 'artwork' ? 'turmeric' : state.accentMode;
+      }
+      return next;
+    });
     const st = get();
+    writeAppearanceToLs(st);
     void saveSettingsToDb({
       ...st.dsp,
       albumPresets: st.albumPresets,
@@ -257,11 +328,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           ? legacyRecord.defaultPresetId
           : nextDsp.activeProfile || state.defaultPresetId;
 
-      const theme = mongoPrefs?.theme === 'light' ? 'light' : state.theme;
+      const theme: ThemeMode =
+        mongoPrefs?.theme === 'light' || mongoPrefs?.theme === 'dark' || mongoPrefs?.theme === 'system'
+          ? mongoPrefs.theme
+          : state.theme;
+      const savedLs = readAppearanceFromLs();
       const language =
-        typeof mongoPrefs?.language === 'string' && mongoPrefs.language && mongoPrefs.language !== 'english'
+        savedLs.language ||
+        (typeof mongoPrefs?.language === 'string' && mongoPrefs.language && mongoPrefs.language !== 'english'
           ? mongoPrefs.language
-          : state.language;
+          : state.language);
       const volume = typeof mongoPrefs?.volume === 'number' ? mongoPrefs.volume : state.volume;
       const crossfadeSec =
         typeof mongoPrefs?.crossfade === 'number'

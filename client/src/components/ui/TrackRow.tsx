@@ -1,7 +1,12 @@
-import { useState } from 'react';
 import type { Track } from '../../providers/schemas';
-import { artThumb, formatTime } from '../../utils/artwork';
-import { HeartIcon, MoreIcon, PlayIcon } from './Icons';
+import {
+  cleanTrackTitle,
+  displayTrackAlbum,
+  formatTime,
+  resolveTrackArtwork,
+} from '../../utils/artwork';
+import { HeartIcon, MoreIcon } from './Icons';
+import { TrackArtwork } from './TrackArtwork';
 import styles from './TrackRow.module.css';
 
 interface TrackRowProps {
@@ -25,14 +30,16 @@ export function TrackRow({
   onToggleLike,
   onOpenMenu,
 }: TrackRowProps) {
-  const [imgErr, setImgErr] = useState(false);
-  const src = !imgErr ? artThumb(track.artworkUrl) : '';
+  const displayTitle = cleanTrackTitle(track.title);
+  const displayAlbum = displayTrackAlbum(track);
+  const src = resolveTrackArtwork(track, 'thumb');
 
   return (
     <div
       className={`${styles.row}${isActive ? ` ${styles.rowActive}` : ''}`}
       role="button"
       tabIndex={0}
+      title={track.title}
       onClick={() => onPlay(track)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -46,34 +53,36 @@ export function TrackRow({
       }}
     >
       <span className={styles.num}>
-        {isActive && isPlaying ? <PlayIcon size={12} /> : String(index + 1).padStart(2, '0')}
+        {isActive ? (
+          <span
+            className={`${styles.eqBars}${!isPlaying ? ` ${styles.eqBarsPaused}` : ''}`}
+            aria-label={isPlaying ? 'Playing' : 'Paused'}
+          >
+            <span className={styles.eqBar} />
+            <span className={styles.eqBar} />
+            <span className={styles.eqBar} />
+          </span>
+        ) : (
+          String(index + 1).padStart(2, '0')
+        )}
       </span>
 
       <div className={styles.thumbWrap}>
-        {src ? (
-          <img
-            src={src}
-            alt=""
-            className={styles.thumb}
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgErr(true)}
-          />
-        ) : null}
+        <TrackArtwork src={src} alt="" className={styles.thumb} iconSize={16} />
       </div>
 
       <div className={styles.main}>
-        <span className={styles.title}>{track.title}</span>
+        <span className={styles.title}>{displayTitle}</span>
         <span className={styles.artist}>{track.artist}</span>
       </div>
 
-      <span className={styles.album}>{track.album || '—'}</span>
+      <span className={styles.album}>{displayAlbum || '—'}</span>
 
       {onToggleLike ? (
         <button
           type="button"
           className={`${styles.actionBtn}${isLiked ? ` ${styles.actionLiked}` : ''}`}
-          aria-label={isLiked ? `Unlike ${track.title}` : `Like ${track.title}`}
+          aria-label={isLiked ? `Unlike ${displayTitle}` : `Like ${displayTitle}`}
           onClick={(e) => {
             e.stopPropagation();
             onToggleLike(track);
@@ -90,7 +99,7 @@ export function TrackRow({
       <button
         type="button"
         className={`${styles.actionBtn} ${styles.actionVisible}`}
-        aria-label={`More options for ${track.title}`}
+        aria-label={`More options for ${displayTitle}`}
         onClick={(e) => {
           e.stopPropagation();
           const rect = e.currentTarget.getBoundingClientRect();

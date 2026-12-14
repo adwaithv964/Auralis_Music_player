@@ -137,16 +137,25 @@
 .filterRow {
   display: flex;
   gap: 4px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.filterRow::-webkit-scrollbar {
+  display: none;
 }
 
 .chip {
-  padding: 4px 9px;
+  padding: 5px 9px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-hairline);
   background: transparent;
   color: var(--text-secondary);
   font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 

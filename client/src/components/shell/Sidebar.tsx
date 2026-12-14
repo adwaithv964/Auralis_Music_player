@@ -265,10 +265,7 @@ export function Sidebar() {
                   key={art.name}
                   type="button"
                   className={styles.libItem}
-                  onClick={() => {
-                    useUiStore.getState().setSearchQuery(art.name);
-                    navigate({ page: 'search' });
-                  }}
+                  onClick={() => navigate({ page: 'artist', id: art.name })}
                 >
                   <span className={styles.libThumb} style={{ borderRadius: '50%' }}>
                     {art.artworkUrl && (

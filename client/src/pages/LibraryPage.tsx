@@ -86,7 +86,6 @@ export function LibraryPage() {
     <div className={styles.page}>
       <header className={styles.heroBar}>
         <div className={styles.heroTitleGroup}>
-          <span className={styles.eyebrow}>Collection</span>
           <h1 className={styles.pageTitle}>Your Library</h1>
         </div>
         <button
@@ -226,10 +225,7 @@ export function LibraryPage() {
                 key={a.artist}
                 type="button"
                 className={styles.entityCard}
-                onClick={() => {
-                  useUiStore.getState().setSearchQuery(a.artist);
-                  navigate({ page: 'search' });
-                }}
+                onClick={() => navigate({ page: 'artist', id: a.artist })}
               >
                 <img
                   src={artThumb(a.artworkUrl)}

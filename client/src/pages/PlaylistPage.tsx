@@ -1,9 +1,11 @@
-import { useMemo } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { HeartIcon, PlayIcon, ShuffleIcon } from '../components/ui/Icons';
+import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
 import { api } from '../services/api';
 import { useLibraryStore, usePlayerStore, useQueueStore, useUiStore } from '../stores';
-import { artThumb } from '../utils/artwork';
+import { artLarge } from '../utils/artwork';
+import { useHeaderTint } from '../utils/useHeaderTint';
 import styles from './Pages.module.css';
 
 interface PlaylistPageProps {
@@ -34,6 +36,7 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
   const tracks = isLiked ? likedSongs : playlist?.tracks ?? [];
   const title = isLiked ? 'Liked Songs' : playlist?.name ?? 'Playlist';
   const coverUrl = isLiked ? likedSongs[0]?.artworkUrl : playlist?.coverUrl || playlist?.tracks[0]?.artworkUrl;
+  const headerTint = useHeaderTint(coverUrl);
 
   if (!isLiked && !playlist) {
     return (
@@ -76,9 +79,14 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
 
   return (
     <div className={styles.page}>
-      <header className={styles.detailHeader}>
+      <header
+        className={styles.detailHeader}
+        style={{ '--header-tint': headerTint } as CSSProperties}
+      >
         {coverUrl ? (
-          <img src={artThumb(coverUrl)} alt={title} className={styles.detailArt} />
+          <div className={styles.detailArt}>
+            <TrackArtwork src={artLarge(coverUrl)} alt={title} eager iconSize={40} />
+          </div>
         ) : (
           <div
             className={styles.detailArt}

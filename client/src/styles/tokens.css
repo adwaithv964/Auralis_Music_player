@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Auralis Design Tokens — "Quiet Listening Room"
+   Auralis Design Tokens
    Plain CSS custom properties for surfaces, text, accent, type, spacing,
    touch targets, and motion. Zero backdrop-filter / glow / neon tokens.
    ========================================================================== */
@@ -90,6 +90,8 @@
   --player-bar-height: 76px;
   --mobile-nav-height: 58px;
   --mobile-mini-height: 58px;
+  --card-grid-min: 175px;
+  --shelf-cols: 6;
 }
 
 /* Optional Light Theme: Warm Paper */
@@ -110,6 +112,64 @@
   --accent-ink: #F6F1E8;
   --accent-tint: rgba(164, 114, 24, 0.12);
   --now-tint: #E5DCCD;
+}
+
+/* Curated accent presets */
+[data-accent="turmeric"] {
+  --accent: #D9A441;
+  --accent-ink: #14110F;
+  --accent-tint: rgba(217, 164, 65, 0.14);
+}
+[data-accent="terracotta"] {
+  --accent: #D97A54;
+  --accent-ink: #14110F;
+  --accent-tint: rgba(217, 122, 84, 0.14);
+}
+[data-accent="sage"] {
+  --accent: #82AD78;
+  --accent-ink: #14110F;
+  --accent-tint: rgba(130, 173, 120, 0.14);
+}
+[data-accent="slate"] {
+  --accent: #86A8C9;
+  --accent-ink: #14110F;
+  --accent-tint: rgba(134, 168, 201, 0.14);
+}
+
+[data-theme="light"][data-accent="turmeric"] {
+  --accent: #9E6D14;
+  --accent-ink: #F6F1E8;
+}
+[data-theme="light"][data-accent="terracotta"] {
+  --accent: #B0502D;
+  --accent-ink: #F6F1E8;
+}
+[data-theme="light"][data-accent="sage"] {
+  --accent: #426E3B;
+  --accent-ink: #F6F1E8;
+}
+[data-theme="light"][data-accent="slate"] {
+  --accent: #3F6386;
+  --accent-ink: #F6F1E8;
+}
+
+/* Density & card size preferences */
+[data-density="compact"] {
+  --row-height: 48px;
+}
+
+[data-card-size="small"] {
+  --card-grid-min: 148px;
+  --shelf-cols: 7;
+}
+[data-card-size="large"] {
+  --card-grid-min: 205px;
+  --shelf-cols: 5;
+}
+
+[data-reduced-motion="true"] {
+  --motion-fast: 0ms;
+  --motion-base: 0ms;
 }
 
 @media (prefers-reduced-motion: reduce) {

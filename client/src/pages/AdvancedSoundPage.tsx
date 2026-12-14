@@ -10,11 +10,9 @@ import {
   SPATIAL_MODES,
 } from '../engine/presets';
 import { usePlayerStore, useSettingsStore, useUiStore, type IntensityMode, type SpatialMode } from '../stores';
-import { ChevronLeftIcon } from '../components/ui/Icons';
 import styles from './AdvancedSoundPage.module.css';
 
 export default function AdvancedSoundPage() {
-  const navigate = useUiStore((s) => s.navigate);
   const showToast = useUiStore((s) => s.showToast);
 
   const playbackStatus = usePlayerStore((s) => s.status);
@@ -129,13 +127,9 @@ export default function AdvancedSoundPage() {
     <div className={styles.page}>
       <header className={styles.header}>
         <div className={styles.titleGroup}>
-          <button type="button" className={styles.backLink} onClick={() => navigate({ page: 'home' })}>
-            <ChevronLeftIcon size={16} />
-            <span>Back to Home</span>
-          </button>
           <h1 className={styles.heading}>Advanced Sound &amp; EQ</h1>
           <p className={styles.sub}>
-            Single permanent 29-node graph, smooth 20–50 ms parameter updates, and -0.5 dBFS look-ahead limiter.
+            Equaliser, bass shaping, spatial staging, and output controls.
           </p>
         </div>
 
@@ -172,15 +166,12 @@ export default function AdvancedSoundPage() {
       </header>
 
       <div className={styles.grid}>
-        {/* Spectrum + Measured Metrics */}
-        <section className={`${styles.card} ${styles.cardWide}`} aria-label="Measured output and spectrum">
+        {/* Spectrum */}
+        <section className={`${styles.card} ${styles.cardWide}`} aria-label="Output spectrum">
           <div className={styles.toggleRow}>
             <div>
-              <h2 className={styles.cardTitle}>Measured Output &amp; Spectrum</h2>
-              <p className={styles.cardHint}>
-                Polled at &le; 15 Hz only while this screen and tab are visible. Adaptive intelligence worker:{' '}
-                {metrics.workerStatus} ({metrics.workerSection}).
-              </p>
+              <h2 className={styles.cardTitle}>Output Spectrum</h2>
+              <p className={styles.cardHint}>Live frequency balance for the active track.</p>
             </div>
             <button
               type="button"
@@ -193,29 +184,6 @@ export default function AdvancedSoundPage() {
           </div>
 
           <canvas ref={canvasRef} width={720} height={120} className={styles.spectrumCanvas} />
-
-          <div className={styles.metricGrid}>
-            <div className={styles.metricBox}>
-              <span className={styles.metricLabel}>Graph Nodes</span>
-              <span className={styles.metricValue}>{metrics.nodeCount} / 30</span>
-            </div>
-            <div className={styles.metricBox}>
-              <span className={styles.metricLabel}>Peak Level</span>
-              <span className={styles.metricValue}>{metrics.peakDb.toFixed(1)} dBFS</span>
-            </div>
-            <div className={styles.metricBox}>
-              <span className={styles.metricLabel}>RMS Level</span>
-              <span className={styles.metricValue}>{metrics.rmsDb.toFixed(1)} dBFS</span>
-            </div>
-            <div className={styles.metricBox}>
-              <span className={styles.metricLabel}>Limiter GR</span>
-              <span className={styles.metricValue}>{metrics.gainReductionDb.toFixed(1)} dB</span>
-            </div>
-            <div className={styles.metricBox}>
-              <span className={styles.metricLabel}>Phase Corr.</span>
-              <span className={styles.metricValue}>{metrics.phase.toFixed(2)}</span>
-            </div>
-          </div>
         </section>
 
         {/* All 18 Master Presets */}
@@ -557,9 +525,39 @@ export default function AdvancedSoundPage() {
           </div>
         </section>
 
-        {/* OfflineAudioContext Self-Check */}
-        <section className={`${styles.card} ${styles.cardWide}`} aria-label="DSP graph diagnostics">
-          <div className={styles.toggleRow}>
+        {/* Collapsed Diagnostics */}
+        <details className={`${styles.card} ${styles.cardWide}`} aria-label="Sound engine diagnostics">
+          <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 15 }}>
+            Diagnostics
+          </summary>
+          <p className={styles.cardHint} style={{ marginTop: 8 }}>
+            Polled at &le; 15 Hz only while this screen and tab are visible. Adaptive intelligence worker:{' '}
+            {metrics.workerStatus} ({metrics.workerSection}).
+          </p>
+          <div className={styles.metricGrid} style={{ marginTop: 12 }}>
+            <div className={styles.metricBox}>
+              <span className={styles.metricLabel}>Graph Nodes</span>
+              <span className={styles.metricValue}>{metrics.nodeCount} / 30</span>
+            </div>
+            <div className={styles.metricBox}>
+              <span className={styles.metricLabel}>Peak Level</span>
+              <span className={styles.metricValue}>{metrics.peakDb.toFixed(1)} dBFS</span>
+            </div>
+            <div className={styles.metricBox}>
+              <span className={styles.metricLabel}>RMS Level</span>
+              <span className={styles.metricValue}>{metrics.rmsDb.toFixed(1)} dBFS</span>
+            </div>
+            <div className={styles.metricBox}>
+              <span className={styles.metricLabel}>Limiter GR</span>
+              <span className={styles.metricValue}>{metrics.gainReductionDb.toFixed(1)} dB</span>
+            </div>
+            <div className={styles.metricBox}>
+              <span className={styles.metricLabel}>Phase Corr.</span>
+              <span className={styles.metricValue}>{metrics.phase.toFixed(2)}</span>
+            </div>
+          </div>
+
+          <div className={styles.toggleRow} style={{ marginTop: 16 }}>
             <div>
               <h2 className={styles.cardTitle}>DSP Graph Verification</h2>
               <p className={styles.cardHint}>Runs offline impulse &amp; clipping tests on the 29-node graph.</p>
@@ -575,7 +573,7 @@ export default function AdvancedSoundPage() {
           </div>
 
           {validationResults && (
-            <div className={styles.validationList}>
+            <div className={styles.validationList} style={{ marginTop: 12 }}>
               {validationResults.map((r) => (
                 <div key={r.id} className={styles.validationRow}>
                   <div>
@@ -588,7 +586,7 @@ export default function AdvancedSoundPage() {
               ))}
             </div>
           )}
-        </section>
+        </details>
       </div>
     </div>
   );

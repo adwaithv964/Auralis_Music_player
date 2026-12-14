@@ -1,7 +1,7 @@
-import { useState } from 'react';
 import type { Track } from '../../providers/schemas';
-import { artThumb } from '../../utils/artwork';
+import { cleanTrackTitle, resolveTrackArtwork } from '../../utils/artwork';
 import { PauseIcon, PlayIcon } from './Icons';
+import { TrackArtwork } from './TrackArtwork';
 import styles from './TrackCard.module.css';
 
 interface TrackCardProps {
@@ -13,14 +13,15 @@ interface TrackCardProps {
 }
 
 export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, subtitle }: TrackCardProps) {
-  const [imgErr, setImgErr] = useState(false);
-  const src = !imgErr ? artThumb(track.artworkUrl) : '';
+  const displayTitle = cleanTrackTitle(track.title);
+  const src = resolveTrackArtwork(track, 'thumb');
 
   return (
     <div
       className={styles.card}
       role="button"
       tabIndex={0}
+      title={track.title}
       onClick={() => onPlay(track)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -28,25 +29,14 @@ export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, 
           onPlay(track);
         }
       }}
-      aria-label={`Play ${track.title} by ${track.artist}`}
+      aria-label={`Play ${displayTitle} by ${track.artist}`}
     >
       <div className={styles.artWrap}>
-        {src ? (
-          <img
-            src={src}
-            alt={track.title}
-            className={styles.art}
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgErr(true)}
-          />
-        ) : (
-          <div className={styles.artFallback}>AURALIS</div>
-        )}
+        <TrackArtwork src={src} alt={displayTitle} className={styles.art} iconSize={26} />
         <button
           type="button"
           className={`${styles.playFab}${isActive ? ` ${styles.playFabActive}` : ''}`}
-          aria-label={isActive && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`}
+          aria-label={isActive && isPlaying ? `Pause ${displayTitle}` : `Play ${displayTitle}`}
           onClick={(e) => {
             e.stopPropagation();
             onPlay(track);
@@ -57,7 +47,7 @@ export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, 
       </div>
       <div className={styles.meta}>
         <span className={`${styles.title}${isActive ? ` ${styles.titleActive}` : ''}`}>
-          {track.title}
+          {displayTitle}
         </span>
         <span className={styles.sub}>{subtitle ?? track.artist}</span>
       </div>

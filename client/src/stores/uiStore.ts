@@ -13,6 +13,7 @@ export type AppPage =
   | 'library'
   | 'playlist'
   | 'album'
+  | 'artist'
   | 'settings'
   | 'advanced';
 
@@ -29,18 +30,20 @@ export function parseHash(hash: string): AppRoute {
   const clean = hash.replace(/^#\/?/, '').trim();
   if (!clean || clean === 'home') return { page: 'home' };
   if (clean === 'search') return { page: 'search' };
+  if (clean.startsWith('search/')) return { page: 'search', id: decodeURIComponent(clean.slice(7)) };
   if (clean === 'library') return { page: 'library' };
   if (clean === 'settings') return { page: 'settings' };
   if (clean === 'advanced-sound') return { page: 'advanced' };
   if (clean.startsWith('playlist/')) return { page: 'playlist', id: decodeURIComponent(clean.slice(9)) };
   if (clean.startsWith('album/')) return { page: 'album', id: decodeURIComponent(clean.slice(6)) };
+  if (clean.startsWith('artist/')) return { page: 'artist', id: decodeURIComponent(clean.slice(7)) };
   return { page: 'home' };
 }
 
 export function routeToHash(route: AppRoute): string {
   switch (route.page) {
     case 'search':
-      return '#search';
+      return route.id ? `#search/${encodeURIComponent(route.id)}` : '#search';
     case 'library':
       return '#library';
     case 'settings':
@@ -51,6 +54,8 @@ export function routeToHash(route: AppRoute): string {
       return `#playlist/${encodeURIComponent(route.id ?? '')}`;
     case 'album':
       return `#album/${encodeURIComponent(route.id ?? '')}`;
+    case 'artist':
+      return `#artist/${encodeURIComponent(route.id ?? '')}`;
     default:
       return '#home';
   }
@@ -107,15 +112,16 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' },
-  sidebarCollapsed: false,
+  sidebarCollapsed: useSettingsStore.getState().defaultSidebarCollapsed,
   libraryFilter: 'all',
   librarySort: 'recent',
-  rightPanel: 'now',
+  rightPanel: useSettingsStore.getState().defaultRightPanel,
   mobileNowOpen: false,
   soundSheetOpen: false,
   fullscreenNowOpen: false,
   mood: '',
-  searchQuery: '',
+  searchQuery:
+    typeof window !== 'undefined' ? parseHash(window.location.hash).page === 'search' ? (parseHash(window.location.hash).id ?? '') : '' : '',
   externalTracks: [],
   trending: null,
   isLoadingCatalog: false,
@@ -128,12 +134,30 @@ export const useUiStore = create<UiState>((set, get) => ({
     if (typeof window !== 'undefined' && window.location.hash !== nextHash) {
       window.history.pushState(route, '', nextHash);
     }
-    set({ route, contextMenu: null });
+    const apply = () =>
+      set((s) => ({
+        route,
+        contextMenu: null,
+        searchQuery: route.page === 'search' && route.id !== undefined ? route.id : s.searchQuery,
+      }));
+    const reduced =
+      useSettingsStore.getState().reducedMotion ||
+      (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (cb: () => void) => void }) : null;
+    if (!reduced && doc?.startViewTransition) {
+      doc.startViewTransition(apply);
+    } else {
+      apply();
+    }
   },
 
   syncFromHash: () => {
     if (typeof window === 'undefined') return;
-    set({ route: parseHash(window.location.hash) });
+    const next = parseHash(window.location.hash);
+    set((s) => ({
+      route: next,
+      searchQuery: next.page === 'search' && next.id !== undefined ? next.id : s.searchQuery,
+    }));
   },
 
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
@@ -208,19 +232,30 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   toggleFavorite: async (track) => {
     const lib = useLibraryStore.getState();
-    const isFav = lib.favorites.includes(track.id);
+    const prevFavs = lib.favorites;
+    const prevLiked = lib.likedSongs;
+    const isFav = prevFavs.includes(track.id);
+
+    // Optimistic update + immediate toast
+    if (isFav) {
+      lib.setFavorites(prevFavs.filter((id) => id !== track.id));
+      lib.setLikedSongs(prevLiked.filter((s) => s.id !== track.id));
+      get().showToast('Removed from Liked Songs');
+    } else {
+      lib.setFavorites([track.id, ...prevFavs.filter((id) => id !== track.id)]);
+      lib.setLikedSongs([track, ...prevLiked.filter((s) => s.id !== track.id)]);
+      get().showToast('Added to Liked Songs');
+    }
+
     try {
       const res = await api.toggleFavorite(track.id, isFav, track);
       lib.setFavorites(res.favorites);
       if (Array.isArray(res.likedSongs)) {
         lib.setLikedSongs(res.likedSongs as Track[]);
-      } else if (isFav) {
-        lib.setLikedSongs(lib.likedSongs.filter((s) => s.id !== track.id));
-      } else {
-        lib.setLikedSongs([track, ...lib.likedSongs.filter((s) => s.id !== track.id)]);
       }
-      get().showToast(isFav ? 'Removed from Liked Songs' : 'Added to Liked Songs');
     } catch {
+      lib.setFavorites(prevFavs);
+      lib.setLikedSongs(prevLiked);
       get().showToast('Could not update Liked Songs');
     }
   },

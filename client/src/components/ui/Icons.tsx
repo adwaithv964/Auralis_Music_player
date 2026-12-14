@@ -233,3 +233,30 @@ export function SidebarToggleIcon({ size = 18, ...p }: IconProps) {
     </svg>
   );
 }
+
+export function ChevronRightIcon({ size = 18, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
+export function MusicNoteIcon({ size = 18, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </svg>
+  );
+}
+
+export function UserIcon({ size = 18, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4 20c1.8-3.6 5-5 8-5s6.2 1.4 8 5" />
+    </svg>
+  );
+}

@@ -136,7 +136,17 @@ export function RightPanel() {
 
                   <div>
                     <h2 className={styles.title}>{currentTrack.title}</h2>
-                    <p className={styles.artist}>{currentTrack.artist}</p>
+                    <button
+                      type="button"
+                      className={styles.albumLink}
+                      style={{ display: 'block', textAlign: 'left', marginBottom: 4 }}
+                      onClick={() => {
+                        const primary = currentTrack.artist.split(/[,&]/)[0]?.trim();
+                        if (primary) navigate({ page: 'artist', id: primary });
+                      }}
+                    >
+                      {currentTrack.artist}
+                    </button>
                     {currentTrack.album && (
                       <button
                         type="button"

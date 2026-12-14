@@ -1,21 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CloseIcon, PlayIcon, SearchIcon } from '../components/ui/Icons';
+import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
 import { createDebouncedSearch, musicProvider } from '../providers/jiosaavn';
 import type { Track } from '../providers/schemas';
 import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore } from '../stores';
-import { artThumb } from '../utils/artwork';
+import {
+  artThumb,
+  cleanTrackTitle,
+  displayTrackAlbum,
+  isCompilationAlbum,
+  resolveTrackArtwork,
+} from '../utils/artwork';
 import styles from './Pages.module.css';
 
 const BROWSE_TILES = [
-  { label: 'മലയാളം Melody', sub: 'Malayalam Film & Indie', language: 'Malayalam', mood: 'melody', isMl: true },
-  { label: 'മലയാളം Romantic', sub: 'Soft Malayalam Duets', language: 'Malayalam', mood: 'romantic', isMl: true },
-  { label: 'മലയാളം 90s', sub: 'Evergreen Mollywood', language: 'Malayalam', mood: '90s', isMl: true },
-  { label: 'தமிழ் Hits', sub: 'Tamil Trending & Kollywood', language: 'Tamil', mood: '' },
-  { label: 'हिन्दी Acoustics', sub: 'Hindi Melody & Strings', language: 'Hindi', mood: 'melody' },
-  { label: 'Late Night Mass', sub: 'High-Energy Rhythms', language: 'Malayalam', mood: 'mass' },
-  { label: 'English Chill', sub: 'Indie & Synthpop', language: 'English', mood: '' },
-  { label: 'Devotional Mornings', sub: 'Calm Classical & Prayers', language: 'Malayalam', mood: 'devotional' },
+  { label: 'Malayalam Melody', sub: 'Film & indie acoustics', language: 'Malayalam', mood: 'melody' },
+  { label: 'Malayalam Romantic', sub: 'Soft duets & classics', language: 'Malayalam', mood: 'romantic' },
+  { label: 'Malayalam 90s', sub: 'Evergreen Mollywood', language: 'Malayalam', mood: '90s' },
+  { label: 'Tamil Hits', sub: 'Kollywood favourites', language: 'Tamil', mood: '' },
+  { label: 'Hindi Acoustics', sub: 'Melodies & strings', language: 'Hindi', mood: 'melody' },
+  { label: 'Mass Beats', sub: 'High-energy rhythms', language: 'Malayalam', mood: 'mass' },
+  { label: 'English Chill', sub: 'Indie & synthpop', language: 'English', mood: '' },
+  { label: 'Devotional', sub: 'Classical & prayers', language: 'Malayalam', mood: 'devotional' },
 ] as const;
 
 export function SearchPage() {
@@ -79,7 +86,7 @@ export function SearchPage() {
     const map = new Map<string, Track>();
     for (const t of results) {
       const key = t.album?.trim();
-      if (key && !map.has(key)) map.set(key, t);
+      if (key && !isCompilationAlbum(key) && !map.has(key)) map.set(key, t);
     }
     return Array.from(map.values()).slice(0, 8);
   }, [results]);
@@ -90,7 +97,7 @@ export function SearchPage() {
       const firstArtist = t.artist.split(',')[0]?.trim();
       if (firstArtist && !map.has(firstArtist)) map.set(firstArtist, t);
     }
-    return Array.from(map.keys()).slice(0, 8);
+    return Array.from(map.entries()).slice(0, 8);
   }, [results]);
 
   const topResult = results[0] ?? null;
@@ -107,7 +114,7 @@ export function SearchPage() {
           ref={inputRef}
           type="search"
           className={styles.searchInput}
-          placeholder="Search songs, artists, movies or albums..."
+          placeholder="Search songs, artists, films or albums..."
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           aria-label="Search music"
@@ -127,10 +134,10 @@ export function SearchPage() {
         )}
       </div>
 
-      {!searchQuery.trim() ? (
-        <section aria-label="Browse by language and mood">
+      {!trimmed ? (
+        <section aria-label="Browse all">
           <h2 className={styles.shelfTitle} style={{ marginBottom: 14 }}>
-            Browse by Language &amp; Mood
+            Browse all
           </h2>
           <div className={styles.browseGrid}>
             {BROWSE_TILES.map((tile) => (
@@ -143,9 +150,7 @@ export function SearchPage() {
                   setSearchQuery(`${tile.language} ${tile.mood}`.trim());
                 }}
               >
-                <span className={`${styles.browseTilePrimary} ${'isMl' in tile && tile.isMl ? styles.mlText : ''}`}>
-                  {tile.label}
-                </span>
+                <span className={styles.browseTilePrimary}>{tile.label}</span>
                 <span className={styles.browseTileSecondary}>{tile.sub}</span>
               </button>
             ))}
@@ -154,32 +159,40 @@ export function SearchPage() {
       ) : (
         <>
           {searching && results.length === 0 && (
-            <div className={styles.emptyState}>Searching catalogue...</div>
+            <div className={styles.skeletonList} aria-label="Searching">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <div key={i} className={styles.skeletonRow} />
+              ))}
+            </div>
           )}
 
           {!searching && results.length === 0 && (
-            <div className={styles.emptyState}>No matches found for &ldquo;{searchQuery}&rdquo;.</div>
+            <div className={styles.emptyState}>No results for &ldquo;{searchQuery}&rdquo;.</div>
           )}
 
           {topResult && (
             <div className={styles.searchTopGrid}>
               <section aria-label="Top result">
                 <h2 className={styles.shelfTitle} style={{ marginBottom: 10 }}>
-                  Top Result
+                  Top result
                 </h2>
                 <button
                   type="button"
+                  title={topResult.title}
                   className={styles.topResultCard}
                   onClick={() => void playTrackList(results, topResult)}
                 >
-                  <img
-                    src={artThumb(topResult.artworkUrl)}
-                    alt=""
-                    className={styles.topResultArt}
-                  />
-                  <span className={styles.topResultTitle}>{topResult.title}</span>
+                  <div className={styles.topResultArt}>
+                    <TrackArtwork
+                      src={resolveTrackArtwork(topResult, 'thumb')}
+                      alt={cleanTrackTitle(topResult.title)}
+                      iconSize={28}
+                    />
+                  </div>
+                  <span className={styles.topResultTitle}>{cleanTrackTitle(topResult.title)}</span>
                   <span className={styles.topResultSub}>
-                    {topResult.artist} {topResult.album ? `· ${topResult.album}` : ''}
+                    {topResult.artist}
+                    {displayTrackAlbum(topResult) ? ` · ${displayTrackAlbum(topResult)}` : ''}
                   </span>
                   <span className={styles.primaryBtn} style={{ alignSelf: 'flex-start' }}>
                     <PlayIcon size={16} />
@@ -188,7 +201,7 @@ export function SearchPage() {
                 </button>
               </section>
 
-              <section aria-label="Matching songs">
+              <section aria-label="Songs">
                 <h2 className={styles.shelfTitle} style={{ marginBottom: 10 }}>
                   Songs ({results.length})
                 </h2>
@@ -217,13 +230,9 @@ export function SearchPage() {
                     className={styles.entityCard}
                     onClick={() => navigate({ page: 'album', id: t.album })}
                   >
-                    <img
-                      src={artThumb(t.artworkUrl)}
-                      alt={t.album}
-                      className={styles.entityCover}
-                      loading="lazy"
-                      decoding="async"
-                    />
+                    <div className={styles.entityCover}>
+                      <TrackArtwork src={artThumb(t.artworkUrl)} alt={t.album} iconSize={26} />
+                    </div>
                     <span className={styles.entityTitle}>{t.album}</span>
                     <span className={styles.entitySub}>{t.artist}</span>
                   </button>
@@ -235,15 +244,23 @@ export function SearchPage() {
           {artists.length > 0 && (
             <section className={styles.shelf} aria-label="Artists">
               <h2 className={styles.shelfTitle}>Artists</h2>
-              <div className={styles.chipRow}>
-                {artists.map((artist) => (
+              <div className={styles.cardGrid}>
+                {artists.map(([artist, sample]) => (
                   <button
                     key={artist}
                     type="button"
-                    className={styles.chip}
-                    onClick={() => setSearchQuery(artist)}
+                    className={styles.entityCard}
+                    onClick={() => navigate({ page: 'artist', id: artist })}
                   >
-                    {artist}
+                    <div className={styles.entityCover} style={{ borderRadius: '50%' }}>
+                      <TrackArtwork
+                        src={resolveTrackArtwork(sample, 'thumb')}
+                        alt={artist}
+                        iconSize={26}
+                      />
+                    </div>
+                    <span className={styles.entityTitle}>{artist}</span>
+                    <span className={styles.entitySub}>Artist</span>
                   </button>
                 ))}
               </div>

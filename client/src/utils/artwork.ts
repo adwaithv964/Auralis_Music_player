@@ -49,6 +49,57 @@ export function formatTime(secs?: number | null): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
+const FROM_SUFFIX_RE = /\s*(?:\((?:From|from)\s+["'“”‘’]([^"'“”‘’]+)["'“”‘’]\)|\[(?:From|from)\s+["'“”‘’]([^"'“”‘’]+)["'“”‘’]\]|\s+-\s+From\s+["'“”‘’]([^"'“”‘’]+)["'“”‘’])\s*$/i;
+const SOUNDTRACK_SUFFIX_RE = /\s*(?:\(Original Motion Picture Soundtrack\)|\[Original Motion Picture Soundtrack\]|\s+-\s+Single)\s*$/i;
+const COMPILATION_ALBUM_RE = /\b(replay|hits|superhits|chartbusters|top\s*\d+|best\s+of|jukebox|mashup|playlist|non[\s-]?stop|evergreen|essentials|collection|greatest|golden|melodies\s+of\s+\d{4}|hits\s+of\s+\d{4})\b|\b(19|20)\d{2}\s*(hits|top|chart|rewind|special)\b/i;
+
+/**
+ * Strips `(From "Film")` and soundtrack suffixes for crisp display on cards & rows.
+ * Full titles remain in tooltips and Now Playing.
+ */
+export function cleanTrackTitle(title?: string | null): string {
+  if (!title) return '';
+  let cleaned = title.trim();
+  cleaned = cleaned.replace(FROM_SUFFIX_RE, '').trim();
+  cleaned = cleaned.replace(SOUNDTRACK_SUFFIX_RE, '').trim();
+  return cleaned || title.trim();
+}
+
+/** Extracts film name from `(From "Film")` when available. */
+export function extractFilmFromTitle(title?: string | null): string {
+  if (!title) return '';
+  const match = title.match(FROM_SUFFIX_RE);
+  return (match?.[1] || match?.[2] || match?.[3] || '').trim();
+}
+
+/** Detects compilation/playlist albums whose cover art does not represent an original single/film. */
+export function isCompilationAlbum(album?: string | null): boolean {
+  if (!album) return false;
+  return COMPILATION_ALBUM_RE.test(album.trim());
+}
+
+/**
+ * Returns safe display artwork URL for a track, hiding known compilation covers
+ * so songs show a neutral fallback tile instead of mismatched compilation art.
+ */
+export function resolveTrackArtwork(
+  track: { album?: string | null; artworkUrl?: string | null; artQuality?: string | null },
+  size: 'thumb' | 'large' = 'thumb',
+): string {
+  if (!track.artworkUrl) return '';
+  if (track.artQuality === 'compilation' || isCompilationAlbum(track.album)) {
+    return '';
+  }
+  return size === 'large' ? artLarge(track.artworkUrl) : artThumb(track.artworkUrl);
+}
+
+/** Returns clean display album or extracted film name for subtitles/rows. */
+export function displayTrackAlbum(track: { title?: string | null; album?: string | null }): string {
+  const film = extractFilmFromTitle(track.title);
+  if (isCompilationAlbum(track.album) && film) return film;
+  return track.album?.trim() || film || '';
+}
+
 export interface AlbumThemePalette {
   dominant: string;
   surfaceTint: string;

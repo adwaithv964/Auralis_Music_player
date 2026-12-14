@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronLeftIcon, PlayIcon, ShuffleIcon } from '../components/ui/Icons';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { PlayIcon, ShuffleIcon } from '../components/ui/Icons';
+import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
 import { MASTER_PROFILES } from '../engine/presets';
 import { musicProvider } from '../providers/jiosaavn';
 import type { Track } from '../providers/schemas';
 import { useLibraryStore, usePlayerStore, useQueueStore, useSettingsStore, useUiStore } from '../stores';
-import { artThumb } from '../utils/artwork';
+import { artLarge } from '../utils/artwork';
+import { useHeaderTint } from '../utils/useHeaderTint';
 import styles from './Pages.module.css';
 
 interface AlbumPageProps {
@@ -89,25 +91,37 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
 
   const coverUrl = tracks[0]?.artworkUrl ?? '';
   const artist = tracks[0]?.artist ?? '';
+  const primaryArtist = artist.split(/[,&]/)[0]?.trim() ?? '';
   const selectedPreset = albumPresets[albumKey] ?? defaultPresetId;
+  const headerTint = useHeaderTint(coverUrl);
 
   return (
     <div className={styles.page}>
-      <button type="button" className={styles.chip} style={{ alignSelf: 'flex-start' }} onClick={() => navigate({ page: 'library' })}>
-        <ChevronLeftIcon size={16} />
-        <span>Back</span>
-      </button>
-
-      <header className={styles.detailHeader}>
-        {coverUrl ? (
-          <img src={artThumb(coverUrl)} alt={albumName} className={styles.detailArt} />
-        ) : (
-          <div className={styles.detailArt} />
-        )}
+      <header
+        className={styles.detailHeader}
+        style={{ '--header-tint': headerTint } as CSSProperties}
+      >
+        <div className={styles.detailArt}>
+          <TrackArtwork
+            src={coverUrl ? artLarge(coverUrl) : ''}
+            alt={albumName}
+            eager
+            iconSize={40}
+          />
+        </div>
         <div className={styles.detailMeta}>
           <span className={styles.eyebrow}>Album</span>
           <h1 className={styles.pageTitle}>{albumName}</h1>
-          {artist && <span className={styles.quickSub}>{artist}</span>}
+          {artist && (
+            <button
+              type="button"
+              className={styles.shelfShowAll}
+              style={{ alignSelf: 'flex-start', padding: 0, minHeight: 28 }}
+              onClick={() => primaryArtist && navigate({ page: 'artist', id: primaryArtist })}
+            >
+              {artist}
+            </button>
+          )}
           <span className={styles.quickSub}>
             {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
           </span>
@@ -160,7 +174,11 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
       </header>
 
       {loading && tracks.length === 0 ? (
-        <div className={styles.emptyState}>Loading album tracks...</div>
+        <div className={styles.skeletonList} aria-label="Loading album tracks">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className={styles.skeletonRow} />
+          ))}
+        </div>
       ) : tracks.length === 0 ? (
         <div className={styles.emptyState}>No tracks found for this album.</div>
       ) : (

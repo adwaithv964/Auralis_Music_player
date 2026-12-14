@@ -1,15 +1,18 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import { ChevronLeftIcon, ChevronRightIcon } from '../components/ui/Icons';
+import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackCard } from '../components/ui/TrackCard';
+import type { Track } from '../providers/schemas';
 import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore } from '../stores';
-import { artThumb } from '../utils/artwork';
+import { cleanTrackTitle, resolveTrackArtwork } from '../utils/artwork';
 import styles from './Pages.module.css';
 
 const LANGUAGES = [
-  { id: 'Malayalam', native: 'മലയാളം', label: 'Malayalam' },
-  { id: 'Tamil', native: 'தமிழ்', label: 'Tamil' },
-  { id: 'Hindi', native: 'हिन्दी', label: 'Hindi' },
-  { id: 'English', native: 'English', label: 'English' },
-  { id: 'All', native: 'All', label: 'All Languages' },
+  { id: 'Malayalam', label: 'Malayalam' },
+  { id: 'Tamil', label: 'Tamil' },
+  { id: 'Hindi', label: 'Hindi' },
+  { id: 'English', label: 'English' },
+  { id: 'All', label: 'All' },
 ] as const;
 
 const MOODS = [
@@ -22,6 +25,88 @@ const MOODS = [
   { id: 'devotional', label: 'Devotional' },
 ] as const;
 
+interface ShelfSectionProps {
+  title: string;
+  tracks: Track[];
+  currentTrackId?: string;
+  isPlaying: boolean;
+  onPlay: (track: Track) => void;
+}
+
+function ShelfSection({ title, tracks, currentTrackId, isPlaying, onPlay }: ShelfSectionProps) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const [expanded, setExpanded] = useState(false);
+
+  const scrollShelf = (dir: -1 | 1) => {
+    const el = rowRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * Math.max(320, el.clientWidth * 0.78), behavior: 'smooth' });
+  };
+
+  return (
+    <section className={styles.shelf} aria-label={title}>
+      <div className={styles.shelfHeader}>
+        <h2 className={styles.shelfTitle}>{title}</h2>
+        <div className={styles.shelfControls}>
+          {tracks.length > 6 && (
+            <button
+              type="button"
+              className={styles.shelfShowAll}
+              onClick={() => setExpanded((prev) => !prev)}
+            >
+              {expanded ? 'Collapse' : 'Show all'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {expanded ? (
+        <div className={styles.cardGrid}>
+          {tracks.map((track) => (
+            <TrackCard
+              key={track.id}
+              track={track}
+              isActive={currentTrackId === track.id}
+              isPlaying={isPlaying}
+              onPlay={onPlay}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className={styles.shelfWrap}>
+          <button
+            type="button"
+            className={`${styles.shelfArrow} ${styles.shelfArrowLeft}`}
+            aria-label={`Scroll ${title} left`}
+            onClick={() => scrollShelf(-1)}
+          >
+            <ChevronLeftIcon size={18} />
+          </button>
+          <div ref={rowRef} className={styles.shelfRow}>
+            {tracks.map((track) => (
+              <TrackCard
+                key={track.id}
+                track={track}
+                isActive={currentTrackId === track.id}
+                isPlaying={isPlaying}
+                onPlay={onPlay}
+              />
+            ))}
+          </div>
+          <button
+            type="button"
+            className={`${styles.shelfArrow} ${styles.shelfArrowRight}`}
+            aria-label={`Scroll ${title} right`}
+            onClick={() => scrollShelf(1)}
+          >
+            <ChevronRightIcon size={18} />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function HomePage() {
   const language = useSettingsStore((s) => s.language);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
@@ -33,7 +118,6 @@ export function HomePage() {
   const trending = useUiStore((s) => s.trending);
   const isLoadingCatalog = useUiStore((s) => s.isLoadingCatalog);
   const playTrackList = useUiStore((s) => s.playTrackList);
-  const navigate = useUiStore((s) => s.navigate);
 
   const playHistory = useLibraryStore((s) => s.playHistory);
   const likedSongs = useLibraryStore((s) => s.likedSongs);
@@ -42,7 +126,8 @@ export function HomePage() {
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
-  const isMalayalam = language.toLowerCase() === 'malayalam';
+  const normalizedLang =
+    LANGUAGES.find((l) => l.id.toLowerCase() === language.toLowerCase())?.id ?? 'Malayalam';
 
   const quickItems = useMemo(() => {
     const merged = [...playHistory, ...likedSongs, ...(trending?.trending ?? []), ...externalTracks];
@@ -66,27 +151,19 @@ export function HomePage() {
   const newReleaseTracks = trending?.newReleases?.slice(0, 12) ?? [];
   const movieTracks = trending?.movieTracks?.slice(0, 12) ?? [];
 
+  const heading =
+    normalizedLang === 'All' ? 'Listen Across Languages' : `${normalizedLang} Music`;
+
   return (
     <div className={styles.page}>
       <header className={styles.heroBar}>
         <div className={styles.heroTitleGroup}>
-          <span className={styles.eyebrow}>Quiet Listening Room</span>
-          <h1 className={styles.pageTitle}>
-            {isMalayalam ? (
-              <span lang="ml" className={styles.mlText}>
-                കേൾവിമുറി · മലയാളം സംഗീതം
-              </span>
-            ) : language === 'All' ? (
-              'Discover Across Languages'
-            ) : (
-              `${language} Listening Room`
-            )}
-          </h1>
+          <h1 className={styles.pageTitle}>{heading}</h1>
         </div>
 
-        <nav className={styles.langSwitch} aria-label="Preferred catalogue language">
+        <nav className={styles.langSwitch} aria-label="Content language">
           {LANGUAGES.map((lang) => {
-            const active = language.toLowerCase() === lang.id.toLowerCase();
+            const active = normalizedLang === lang.id;
             return (
               <button
                 key={lang.id}
@@ -98,21 +175,15 @@ export function HomePage() {
                   void loadHomeData(lang.id, mood);
                 }}
               >
-                {lang.id === 'Malayalam' ? (
-                  <span lang="ml" className={styles.mlText}>
-                    {lang.native}
-                  </span>
-                ) : (
-                  <span>{lang.native}</span>
-                )}
+                {lang.label}
               </button>
             );
           })}
         </nav>
       </header>
 
-      {/* Mood filter chips */}
-      <div className={styles.chipRow} role="group" aria-label="Mood filter">
+      {/* Mood filter chips (horizontally scrollable on narrow screens) */}
+      <div className={styles.moodStrip} role="group" aria-label="Mood filter">
         {MOODS.map((m) => (
           <button
             key={m.id || 'all'}
@@ -126,143 +197,97 @@ export function HomePage() {
         ))}
       </div>
 
-      {/* Quick Continue Listening tiles */}
+      {/* Continue Listening quick grid */}
       {quickItems.length > 0 && (
         <section aria-label="Continue listening">
           <div className={styles.quickGrid}>
-            {quickItems.map((track) => (
-              <button
-                key={track.id}
-                type="button"
-                className={styles.quickTile}
-                onClick={() => void playTrackList(quickItems, track)}
-              >
-                <img
-                  src={artThumb(track.artworkUrl)}
-                  alt=""
-                  className={styles.quickArt}
-                  loading="lazy"
-                  decoding="async"
-                />
-                <span className={styles.quickText}>
-                  <span className={styles.quickTitle}>{track.title}</span>
-                  <span className={styles.quickSub}>{track.artist}</span>
-                </span>
-              </button>
+            {quickItems.map((track) => {
+              const displayTitle = cleanTrackTitle(track.title);
+              return (
+                <button
+                  key={track.id}
+                  type="button"
+                  title={track.title}
+                  className={styles.quickTile}
+                  onClick={() => void playTrackList(quickItems, track)}
+                >
+                  <div className={styles.quickArt}>
+                    <TrackArtwork
+                      src={resolveTrackArtwork(track, 'thumb')}
+                      alt=""
+                      iconSize={16}
+                    />
+                  </div>
+                  <span className={styles.quickText}>
+                    <span className={styles.quickTitle}>{displayTitle}</span>
+                    <span className={styles.quickSub}>{track.artist}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {isLoadingCatalog && featuredTracks.length === 0 && trendingTracks.length === 0 && (
+        <section className={styles.shelf} aria-label="Loading recommendations">
+          <h2 className={styles.shelfTitle}>Loading shelves</h2>
+          <div className={styles.shelfRow}>
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className={styles.skeletonCard} />
             ))}
           </div>
         </section>
       )}
 
-      {/* Main Shelves */}
       {featuredTracks.length > 0 && (
-        <section className={styles.shelf} aria-label="Selected for you">
-          <div className={styles.shelfHeader}>
-            <h2 className={styles.shelfTitle}>
-              {isMalayalam ? (
-                <>
-                  <span lang="ml" className={styles.mlText}>തിരഞ്ഞെടുത്ത ഗാനങ്ങൾ</span> · {language} Picks
-                </>
-              ) : (
-                `${language} Picks`
-              )}
-            </h2>
-            <button
-              type="button"
-              className={styles.chip}
-              onClick={() => navigate({ page: 'search' })}
-            >
-              Browse Search
-            </button>
-          </div>
-          <div className={styles.shelfRow}>
-            {featuredTracks.map((track) => (
-              <TrackCard
-                key={track.id}
-                track={track}
-                isActive={currentTrackId === track.id}
-                isPlaying={isPlaying}
-                onPlay={(t) => void playTrackList(featuredTracks, t)}
-              />
-            ))}
-          </div>
-        </section>
+        <ShelfSection
+          title="Picked for you"
+          tracks={featuredTracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onPlay={(t) => void playTrackList(featuredTracks, t)}
+        />
       )}
 
       {trendingTracks.length > 0 && (
-        <section className={styles.shelf} aria-label="Trending now">
-          <div className={styles.shelfHeader}>
-            <h2 className={styles.shelfTitle}>Trending Now</h2>
-          </div>
-          <div className={styles.shelfRow}>
-            {trendingTracks.map((track) => (
-              <TrackCard
-                key={track.id}
-                track={track}
-                isActive={currentTrackId === track.id}
-                isPlaying={isPlaying}
-                onPlay={(t) => void playTrackList(trendingTracks, t)}
-              />
-            ))}
-          </div>
-        </section>
+        <ShelfSection
+          title="Trending now"
+          tracks={trendingTracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onPlay={(t) => void playTrackList(trendingTracks, t)}
+        />
       )}
 
       {movieTracks.length > 0 && (
-        <section className={styles.shelf} aria-label="Film soundtracks">
-          <div className={styles.shelfHeader}>
-            <h2 className={styles.shelfTitle}>Film Soundtracks &amp; Melodies</h2>
-          </div>
-          <div className={styles.shelfRow}>
-            {movieTracks.map((track) => (
-              <TrackCard
-                key={track.id}
-                track={track}
-                isActive={currentTrackId === track.id}
-                isPlaying={isPlaying}
-                onPlay={(t) => void playTrackList(movieTracks, t)}
-              />
-            ))}
-          </div>
-        </section>
+        <ShelfSection
+          title="Film soundtracks"
+          tracks={movieTracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onPlay={(t) => void playTrackList(movieTracks, t)}
+        />
       )}
 
       {newReleaseTracks.length > 0 && (
-        <section className={styles.shelf} aria-label="New releases">
-          <div className={styles.shelfHeader}>
-            <h2 className={styles.shelfTitle}>New Releases</h2>
-          </div>
-          <div className={styles.shelfRow}>
-            {newReleaseTracks.map((track) => (
-              <TrackCard
-                key={track.id}
-                track={track}
-                isActive={currentTrackId === track.id}
-                isPlaying={isPlaying}
-                onPlay={(t) => void playTrackList(newReleaseTracks, t)}
-              />
-            ))}
-          </div>
-        </section>
+        <ShelfSection
+          title="New releases"
+          tracks={newReleaseTracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onPlay={(t) => void playTrackList(newReleaseTracks, t)}
+        />
       )}
 
       {viralTracks.length > 0 && (
-        <section className={styles.shelf} aria-label="Popular right now">
-          <div className={styles.shelfHeader}>
-            <h2 className={styles.shelfTitle}>Popular Across Listeners</h2>
-          </div>
-          <div className={styles.shelfRow}>
-            {viralTracks.map((track) => (
-              <TrackCard
-                key={track.id}
-                track={track}
-                isActive={currentTrackId === track.id}
-                isPlaying={isPlaying}
-                onPlay={(t) => void playTrackList(viralTracks, t)}
-              />
-            ))}
-          </div>
-        </section>
+        <ShelfSection
+          title="Most listened"
+          tracks={viralTracks}
+          currentTrackId={currentTrackId}
+          isPlaying={isPlaying}
+          onPlay={(t) => void playTrackList(viralTracks, t)}
+        />
       )}
 
       {!isLoadingCatalog &&
@@ -270,7 +295,16 @@ export function HomePage() {
         trendingTracks.length === 0 &&
         quickItems.length === 0 && (
           <div className={styles.emptyState}>
-            Catalogue tracks could not load yet. Check your connection or try Search.
+            <p style={{ margin: '0 0 12px' }}>
+              Could not load catalogue tracks right now.
+            </p>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => void loadHomeData(normalizedLang, mood)}
+            >
+              Retry
+            </button>
           </div>
         )}
     </div>

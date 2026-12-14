@@ -51,7 +51,7 @@ export function AuthPage() {
           </div>
           <div>
             <h1 className={styles.brandTitle}>Auralis</h1>
-            <p className={styles.brandSub}>Quiet Listening Room</p>
+            <p className={styles.brandSub}>Malayalam-first music player</p>
           </div>
         </div>
 
@@ -155,7 +155,7 @@ export function AuthPage() {
           )}
 
           <button type="submit" className={styles.submitBtn} disabled={submitting}>
-            {submitting ? 'Please wait...' : mode === 'login' ? 'Enter Listening Room' : 'Create Account'}
+            {submitting ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
           </button>
         </form>
       </section>
