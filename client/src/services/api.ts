@@ -1,8 +1,14 @@
 import {
   BootstrapResponseSchema,
+  ImportCapabilitiesResponseSchema,
   PlaylistDetailsSchema,
+  PlaylistImportCommitResponseSchema,
+  PlaylistImportPreviewSchema,
   type BootstrapResponse,
+  type ImportCapabilitiesResponse,
   type PlaylistDetails,
+  type PlaylistImportCommitResponse,
+  type PlaylistImportPreview,
   type Track,
 } from '../providers/schemas';
 import { z } from 'zod';
@@ -227,5 +233,68 @@ export const api = {
     });
     if (!res.ok) throw new Error(`Exclude track failed: ${res.status}`);
     return res.json() as Promise<{ excluded: string[] }>;
+  },
+
+  async getImportCapabilities(): Promise<ImportCapabilitiesResponse> {
+    const res = await authFetch('/api/playlists/import/capabilities');
+    if (!res.ok) throw new Error(`Capabilities fetch failed: ${res.status}`);
+    const raw: unknown = await res.json();
+    return ImportCapabilitiesResponseSchema.parse(raw);
+  },
+
+  async startSpotifyOAuth(): Promise<{ supported: boolean; authUrl?: string; reason?: string }> {
+    const res = await authFetch('/api/playlists/import/oauth/spotify/start', { method: 'POST' });
+    if (!res.ok) throw new Error(`Spotify OAuth start failed: ${res.status}`);
+    return res.json() as Promise<{ supported: boolean; authUrl?: string; reason?: string }>;
+  },
+
+  async disconnectSpotifyOAuth(): Promise<{ ok: boolean; connected: boolean }> {
+    const res = await authFetch('/api/playlists/import/oauth/spotify', { method: 'DELETE' });
+    if (!res.ok) throw new Error(`Spotify disconnect failed: ${res.status}`);
+    return res.json() as Promise<{ ok: boolean; connected: boolean }>;
+  },
+
+  async previewPlaylistImport(
+    payload: {
+      mode: 'url' | 'export';
+      url?: string;
+      format?: string;
+      content?: string;
+      name?: string;
+      targetLanguage?: string;
+      idempotencyKey?: string;
+    },
+    signal?: AbortSignal,
+  ): Promise<PlaylistImportPreview> {
+    const res = await authFetch('/api/playlists/import/preview', {
+      method: 'POST',
+      json: payload,
+      signal,
+    });
+    const raw: unknown = await res.json();
+    if (!res.ok) {
+      const msg = (raw as { error?: string })?.error || `Import preview failed: ${res.status}`;
+      throw new Error(msg);
+    }
+    return PlaylistImportPreviewSchema.parse(raw);
+  },
+
+  async commitPlaylistImport(payload: {
+    importId: string;
+    name?: string;
+    description?: string;
+    decisions?: Record<string, string>;
+    idempotencyKey?: string;
+  }): Promise<PlaylistImportCommitResponse> {
+    const res = await authFetch('/api/playlists/import/commit', {
+      method: 'POST',
+      json: payload,
+    });
+    const raw: unknown = await res.json();
+    if (!res.ok) {
+      const msg = (raw as { error?: string })?.error || `Import commit failed: ${res.status}`;
+      throw new Error(msg);
+    }
+    return PlaylistImportCommitResponseSchema.parse(raw);
   },
 };

@@ -151,6 +151,11 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
           <span className={styles.quickSub}>
             {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
           </span>
+          {!isLiked && !isExternalPl && playlist?.importMeta?.provider && (
+            <span className={styles.quickSub}>
+              Imported from {playlist.importMeta.provider} (editable local copy)
+            </span>
+          )}
 
           <div className={styles.detailActions}>
             <button

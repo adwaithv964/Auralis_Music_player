@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { HeartIcon, PlusIcon } from '../components/ui/Icons';
+import { ImportPlaylistModal } from '../components/ui/ImportPlaylistModal';
 import { api } from '../services/api';
 import { useLibraryStore, useUiStore, type LibraryFilter, type LibrarySort } from '../stores';
 import { artThumb } from '../utils/artwork';
@@ -20,6 +21,7 @@ export function LibraryPage() {
   const localTracks = useLibraryStore((s) => s.localTracks);
 
   const [creating, setCreating] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
 
   const sortedPlaylists = useMemo(() => {
     const copy = [...playlists];
@@ -88,16 +90,35 @@ export function LibraryPage() {
         <div className={styles.heroTitleGroup}>
           <h1 className={styles.pageTitle}>Your Library</h1>
         </div>
-        <button
-          type="button"
-          className={styles.primaryBtn}
-          disabled={creating}
-          onClick={() => void handleCreatePlaylist()}
-        >
-          <PlusIcon size={16} />
-          <span>New Playlist</span>
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={() => setImportOpen(true)}
+          >
+            Import Playlist
+          </button>
+          <button
+            type="button"
+            className={styles.primaryBtn}
+            disabled={creating}
+            onClick={() => void handleCreatePlaylist()}
+          >
+            <PlusIcon size={16} />
+            <span>New Playlist</span>
+          </button>
+        </div>
       </header>
+
+      <ImportPlaylistModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={(created) => {
+          setPlaylists([created, ...playlists]);
+          showToast(`Imported "${created.name}" (${created.tracks.length} tracks)`);
+          navigate({ page: 'playlist', id: created.id });
+        }}
+      />
 
       <div className={styles.libraryToolbar}>
         <div className={styles.chipRow} role="group" aria-label="Filter library">

@@ -215,6 +215,14 @@ export const AlbumDetailsSchema = z.object({
 
 export type AlbumDetails = z.infer<typeof AlbumDetailsSchema>;
 
+export const PlaylistImportMetaSchema = z.object({
+  provider: z.string().optional(),
+  sourceUrl: z.string().optional(),
+  sourceTitle: z.string().optional(),
+  importedAt: z.union([z.string(), z.date()]).optional(),
+  summary: z.record(z.string(), z.unknown()).optional(),
+});
+
 export const PlaylistDetailsSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -223,9 +231,80 @@ export const PlaylistDetailsSchema = z.object({
   coverUrl: z.string().default(''),
   tracks: z.array(TrackSchema).default([]),
   count: z.number().optional(),
+  importMeta: PlaylistImportMetaSchema.optional(),
 });
 
 export type PlaylistDetails = z.infer<typeof PlaylistDetailsSchema>;
+
+export const ImportSourceCapabilitySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mode: z.string(),
+  supported: z.boolean(),
+  supportsPublicUrls: z.boolean().optional(),
+  supportsPrivateUrls: z.boolean().optional(),
+  requiresOAuth: z.boolean().optional(),
+  oauthConfigured: z.boolean().optional(),
+  oauthConnected: z.boolean().optional(),
+  formats: z.array(z.string()).optional(),
+  note: z.string(),
+});
+
+export const ImportCapabilitiesResponseSchema = z.object({
+  sources: z.array(ImportSourceCapabilitySchema).default([]),
+});
+
+export type ImportCapabilitiesResponse = z.infer<typeof ImportCapabilitiesResponseSchema>;
+
+export const ImportPreviewCandidateSchema = TrackSchema.extend({
+  matchScore: z.number().optional(),
+  matchReasons: z.array(z.string()).optional(),
+});
+
+export const ImportPreviewItemSchema = z.object({
+  index: z.number(),
+  sourceTitle: z.string(),
+  sourceArtist: z.string().default(''),
+  sourceAlbum: z.string().default(''),
+  sourceDurationSec: z.number().default(0),
+  status: z.enum(['matched', 'ambiguous', 'unavailable', 'unsupported']),
+  confidence: z.number().default(0),
+  isDuplicateInSource: z.boolean().default(false),
+  reason: z.string().default(''),
+  selectedTrack: ImportPreviewCandidateSchema.nullable().default(null),
+  candidates: z.array(ImportPreviewCandidateSchema).default([]),
+});
+
+export type ImportPreviewItem = z.infer<typeof ImportPreviewItemSchema>;
+
+export const PlaylistImportPreviewSchema = z.object({
+  importId: z.string(),
+  idempotencyKey: z.string(),
+  provider: z.string(),
+  sourceName: z.string(),
+  sourceDescription: z.string().default(''),
+  sourceUrl: z.string().default(''),
+  importedAt: z.string().optional(),
+  totals: z.object({
+    sourceItems: z.number(),
+    matched: z.number(),
+    ambiguous: z.number(),
+    unavailable: z.number(),
+    unsupported: z.number(),
+    duplicates: z.number(),
+  }),
+  items: z.array(ImportPreviewItemSchema).default([]),
+});
+
+export type PlaylistImportPreview = z.infer<typeof PlaylistImportPreviewSchema>;
+
+export const PlaylistImportCommitResponseSchema = z.object({
+  playlist: PlaylistDetailsSchema,
+  summary: z.record(z.string(), z.unknown()),
+  deduplicated: z.boolean().optional(),
+});
+
+export type PlaylistImportCommitResponse = z.infer<typeof PlaylistImportCommitResponseSchema>;
 
 export const PreferencesSchema = z.object({
   theme: z.string().default('dark'),

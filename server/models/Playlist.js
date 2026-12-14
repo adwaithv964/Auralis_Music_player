@@ -29,6 +29,7 @@ const PlaylistSchema = new mongoose.Schema({
   coverUrl:    { type: String, default: "" },
   filter:      { type: String, default: "all" },
   tracks:      { type: mongoose.Schema.Types.Mixed, default: [] }, // flexible — supports both old [String] and new [Object]
+  importMeta:  { type: mongoose.Schema.Types.Mixed, default: undefined },
   createdAt:   { type: Date, default: Date.now },
   updatedAt:   { type: Date, default: Date.now },
 });

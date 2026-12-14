@@ -35,12 +35,26 @@ process.env.PATH = `${process.env.PATH}${path.delimiter}${extraPaths.join(path.d
 
 const Track    = require('./models/Track');
 const Playlist = require('./models/Playlist');
+const PlaylistImportSession = require('./models/PlaylistImportSession');
 const User     = require('./models/User');
 const UserAuth = require('./models/UserAuth');
 const { fetchTrending } = require('./trendingService');
 const { requireAuth, optionalAuth } = require('./middleware/auth');
 const { getShelves, getMoreShelfItems, startPrewarmScheduler } = require('./discovery/shelves');
 const { recordEvents, getUserPersonalizedSignals } = require('./discovery/events');
+const {
+  ImportError,
+  getImportCapabilities,
+  previewPlaylistImport,
+  buildCommittedPlaylistTracks,
+} = require('./import/playlistImport');
+const {
+  startSpotifyOAuth,
+  exchangeSpotifyCode,
+  getSpotifyConnectionStatus,
+  disconnectSpotify,
+  redactTokenMessage,
+} = require('./import/spotifyOAuth');
 const {
   parseQuery,
   classifyVersion,
@@ -1763,6 +1777,215 @@ app.get("/api/playlists/:id", requireAuth, wrap(async (req, res) => {
   if (!playlist) return res.status(404).json({ error: "Playlist not found" });
   if (!playlist.userId.equals(req.userId)) return res.status(403).json({ error: "Access denied" });
   res.json({ playlist: playlistJSON(playlist) });
+}));
+
+// ── External Playlist Import & Compliant Export Routes (Phase 13) ───────────
+const importPreviewRateMap = new Map(); // userId -> number[] timestamps
+
+function enforceImportRateLimit(userId, maxPerMinute = 15) {
+  const key = String(userId || 'anon');
+  const now = Date.now();
+  const windowStart = now - 60_000;
+  const recent = (importPreviewRateMap.get(key) || []).filter((ts) => ts >= windowStart);
+  if (recent.length >= maxPerMinute) {
+    return false;
+  }
+  recent.push(now);
+  importPreviewRateMap.set(key, recent);
+  return true;
+}
+
+app.get("/api/playlists/import/capabilities", requireAuth, wrap(async (req, res) => {
+  const caps = await getImportCapabilities(req.userId);
+  res.json(caps);
+}));
+
+app.get("/api/playlists/import/oauth/spotify/status", requireAuth, wrap(async (req, res) => {
+  res.json(getSpotifyConnectionStatus(req.userId));
+}));
+
+app.post("/api/playlists/import/oauth/spotify/start", requireAuth, wrap(async (req, res) => {
+  const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'http').split(',')[0].trim();
+  const host = String(req.headers['x-forwarded-host'] || req.get('host') || '127.0.0.1:4173').split(',')[0].trim();
+  const defaultRedirect = `${proto}://${host}/api/playlists/import/oauth/spotify/callback`;
+  const result = startSpotifyOAuth(req.userId, defaultRedirect);
+  if (!result.supported) {
+    return res.status(200).json(result);
+  }
+  res.json(result);
+}));
+
+app.get("/api/playlists/import/oauth/spotify/callback", wrap(async (req, res) => {
+  const { code, state, error } = req.query;
+  if (error) {
+    return res.status(400).send(`<!doctype html><html><body><p>Spotify authorization cancelled or denied: ${String(error).replace(/[<>&"]/g, '')}</p></body></html>`);
+  }
+  try {
+    await exchangeSpotifyCode({ code, state });
+    return res.status(200).send(`<!doctype html><html><body><p>Spotify connected safely. You may close this window and return to Auralis.</p><script>if(window.opener){window.opener.postMessage({type:'auralis:spotify-connected'},window.location.origin);window.close();}</script></body></html>`);
+  } catch (err) {
+    const safeMsg = redactTokenMessage(err?.message || 'OAuth exchange failed').replace(/[<>&"]/g, '');
+    return res.status(400).send(`<!doctype html><html><body><p>Spotify connection failed: ${safeMsg}</p></body></html>`);
+  }
+}));
+
+app.delete("/api/playlists/import/oauth/spotify", requireAuth, wrap(async (req, res) => {
+  disconnectSpotify(req.userId);
+  res.json({ ok: true, connected: false });
+}));
+
+app.post("/api/playlists/import/preview", requireAuth, wrap(async (req, res) => {
+  if (!enforceImportRateLimit(req.userId, 15)) {
+    return res.status(429).json({ error: "Too many import previews. Please wait a minute and retry.", code: "RATE_LIMITED" });
+  }
+  const {
+    mode = "url",
+    url = "",
+    format = "auto",
+    content = "",
+    name = "",
+    targetLanguage = "all",
+    idempotencyKey = "",
+  } = req.body || {};
+
+  const ac = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) ac.abort();
+  });
+
+  try {
+    const preview = await previewPlaylistImport({
+      userId: req.userId,
+      mode,
+      url,
+      format,
+      content,
+      name,
+      targetLanguage,
+      idempotencyKey,
+      signal: ac.signal,
+    });
+
+    await PlaylistImportSession.create({
+      importId: preview.importId,
+      userId: req.userId,
+      provider: preview.provider,
+      sourceName: preview.sourceName,
+      sourceDescription: preview.sourceDescription,
+      sourceUrl: preview.sourceUrl,
+      importedAt: preview.importedAt,
+      idempotencyKey: preview.idempotencyKey,
+      totals: preview.totals,
+      items: preview.items,
+      status: "preview",
+    });
+
+    res.json(preview);
+  } catch (err) {
+    if (err instanceof ImportError) {
+      return res.status(err.status).json({ error: err.message, code: err.code, provider: err.provider });
+    }
+    const safeMsg = redactTokenMessage(sanitizeMessage(err?.message || "Import preview failed"));
+    return res.status(502).json({ error: safeMsg, code: "IMPORT_FAILED" });
+  }
+}));
+
+app.get("/api/playlists/import/sessions/:importId", requireAuth, wrap(async (req, res) => {
+  const session = await PlaylistImportSession.findOne({ importId: String(req.params.importId || "") }).lean();
+  if (!session) return res.status(404).json({ error: "Import session not found or expired" });
+  if (!session.userId || String(session.userId) !== String(req.userId)) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+  res.json(session);
+}));
+
+app.post("/api/playlists/import/commit", requireAuth, wrap(async (req, res) => {
+  const { importId, name, description, decisions = {}, idempotencyKey = "" } = req.body || {};
+  if (!importId) {
+    return res.status(400).json({ error: "importId is required" });
+  }
+
+  const session = await PlaylistImportSession.findOne({ importId: String(importId) });
+  if (!session) {
+    return res.status(404).json({ error: "Import session not found or expired" });
+  }
+  if (!session.userId.equals(req.userId)) {
+    return res.status(403).json({ error: "Access denied" });
+  }
+
+  // Idempotent retry: return existing created playlist rather than duplicating
+  if (session.status === "committed" && session.committedPlaylistId) {
+    const existing = await Playlist.findOne({ id: session.committedPlaylistId, userId: req.userId });
+    if (existing) {
+      return res.json({
+        playlist: playlistJSON(existing),
+        summary: existing.importMeta?.summary || session.totals,
+        deduplicated: true,
+      });
+    }
+  }
+
+  const effIdempKey = String(idempotencyKey || session.idempotencyKey || "").trim();
+  if (effIdempKey) {
+    const prior = await PlaylistImportSession.findOne({
+      userId: req.userId,
+      idempotencyKey: effIdempKey,
+      status: "committed",
+      committedPlaylistId: { $ne: "" },
+    }).lean();
+    if (prior?.committedPlaylistId) {
+      const existingByKey = await Playlist.findOne({ id: prior.committedPlaylistId, userId: req.userId });
+      if (existingByKey) {
+        return res.json({
+          playlist: playlistJSON(existingByKey),
+          summary: existingByKey.importMeta?.summary || prior.totals,
+          deduplicated: true,
+        });
+      }
+    }
+  }
+
+  const { committedTracks, counts } = buildCommittedPlaylistTracks(
+    Array.isArray(session.items) ? session.items : [],
+    decisions,
+  );
+  if (committedTracks.length === 0) {
+    return res.status(400).json({ error: "No matched tracks selected to save in playlist.", code: "NO_MATCHED_TRACKS", summary: counts });
+  }
+
+  const plId = `pl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  const finalName = String(name || session.sourceName || "Imported Playlist").trim().slice(0, 120);
+  const finalDesc = description !== undefined
+    ? String(description).slice(0, 500)
+    : String(session.sourceDescription || "").slice(0, 500);
+
+  const playlist = new Playlist({
+    userId: req.userId,
+    id: plId,
+    name: finalName,
+    description: finalDesc,
+    color: "#D9A441",
+    tracks: committedTracks,
+    importMeta: {
+      provider: session.provider,
+      sourceUrl: session.sourceUrl || "",
+      sourceTitle: session.sourceName || finalName,
+      importedAt: session.importedAt || new Date(),
+      summary: counts,
+    },
+  });
+  await playlist.save();
+
+  session.status = "committed";
+  session.committedPlaylistId = plId;
+  if (effIdempKey) session.idempotencyKey = effIdempKey;
+  await session.save();
+
+  res.status(201).json({
+    playlist: playlistJSON(playlist),
+    summary: counts,
+    deduplicated: false,
+  });
 }));
 
 /** PATCH /api/playlists/:id — rename / update a playlist (ownership check) */

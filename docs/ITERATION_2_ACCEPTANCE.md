@@ -22,11 +22,11 @@ Use this checklist during `/next`. Mark each item only after test evidence exist
 - [x] Cold-start and provider/database outage states are safe and clearly labelled.
 
 ## Phase 13 — playlist import
-- [ ] Provider support is documented from current official documentation.
-- [ ] OAuth/token handling is secure, or user-export import is used.
-- [ ] Track order and intentional duplicates are preserved.
-- [ ] Ambiguous/unavailable tracks are reported; no silent substitutions.
-- [ ] Existing playlists remain intact and user-scoped.
+- [x] Provider support is documented from current official documentation.
+- [x] OAuth/token handling is secure, or user-export import is used.
+- [x] Track order and intentional duplicates are preserved.
+- [x] Ambiguous/unavailable tracks are reported; no silent substitutions.
+- [x] Existing playlists remain intact and user-scoped.
 
 ## Phase 14 — Music Video
 - [ ] Desktop and mobile video viewport is correct 16:9 without crop/distortion.

@@ -572,6 +572,8 @@ module.exports = {
   updateTrackOffset,
   setAdminVideoOverride,
   getQuotaStatus,
+  consumeQuotaUnits,
+  getYoutubeApiKey,
   sanitizeMessage,
   DAILY_QUOTA_LIMIT,
 };
