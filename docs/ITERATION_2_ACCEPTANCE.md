@@ -10,10 +10,10 @@ Use this checklist during `/next`. Mark each item only after test evidence exist
 - [x] Server authorization derives user identity from the verified session.
 
 ## Phase 11 — search
-- [ ] OM / Om / Oṃ / Aum / Ohm / O M / ॐ tested against live provider data.
-- [ ] Exact title, title+artist, artist, album/film, Manglish, native script, typo and empty-state cases pass.
-- [ ] Strict language filter and Any language behavior are explicit and correct.
-- [ ] No fabricated matches, duplicate clusters or irrelevant fuzzy floods.
+- [x] OM / Om / Oṃ / Aum / Ohm / O M / ॐ tested against live provider data.
+- [x] Exact title, title+artist, artist, album/film, Manglish, native script, typo and empty-state cases pass.
+- [x] Strict language filter and Any language behavior are explicit and correct.
+- [x] No fabricated matches, duplicate clusters or irrelevant fuzzy floods.
 
 ## Phase 12 — discovery
 - [ ] Different accounts receive independently derived recommendations.
