@@ -66,6 +66,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
   }, [hasSessionHint]);
 
+  // If app started offline with a session hint, automatically refresh when connection returns
+  useEffect(() => {
+    const onOnline = () => {
+      if (currentUser || localStorage.getItem('auralis:hasSession') !== '1') return;
+      fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
+        .then(async (res) => {
+          if (!res.ok) return null;
+          return res.json() as Promise<{ accessToken: string; user: AuthUser }>;
+        })
+        .then((data) => {
+          if (data?.accessToken && data?.user) {
+            setAccessToken(data.accessToken);
+            setCurrentUser(data.user);
+          }
+        })
+        .catch(() => {
+          // stay offline-safe until next attempt
+        });
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [currentUser]);
+
   const register = useCallback(async (username: string, email: string, password: string) => {
     const res = await fetch('/api/auth/register', {
       method: 'POST',

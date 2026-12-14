@@ -49,7 +49,20 @@ export function initAppUpdate({ onNeedRefresh, saveState }: AppUpdateOptions): (
     } catch {
       // Proceed even if persistence fails; state is also saved periodically every 5s
     }
+    try {
+      registration?.waiting?.postMessage({ type: 'SKIP_WAITING' });
+    } catch {
+      // Ignore postMessage errors
+    }
     await updateSW(true);
+    // Safety net: if controlling event didn't fire reload (e.g., first-visit waiting SW), reload after activation window
+    if (typeof window !== 'undefined' && typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      setTimeout(() => {
+        if (!disposed) {
+          window.location.reload();
+        }
+      }, 650);
+    }
   }
 
   return () => {

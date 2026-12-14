@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/useAuth';
 import styles from './AuthPage.module.css';
 
@@ -10,6 +10,20 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== 'undefined' && !navigator.onLine,
+  );
+
+  useEffect(() => {
+    const onOffline = () => setIsOffline(true);
+    const onOnline = () => setIsOffline(false);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -40,6 +54,23 @@ export function AuthPage() {
             <p className={styles.brandSub}>Quiet Listening Room</p>
           </div>
         </div>
+
+        {isOffline && (
+          <div
+            data-testid="offline-banner"
+            role="status"
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-strong)',
+              background: 'var(--bg-base)',
+              color: 'var(--text-primary)',
+              fontSize: 13,
+            }}
+          >
+            Offline — cached shell loaded. Reconnect to sign in or stream music.
+          </div>
+        )}
 
         <div className={styles.tabs} role="tablist" aria-label="Authentication mode">
           <button

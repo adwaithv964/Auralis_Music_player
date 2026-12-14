@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { auralisEngine } from '../../engine/AudioEngine';
 import { AlbumPage } from '../../pages/AlbumPage';
 import { HomePage } from '../../pages/HomePage';
@@ -36,6 +36,34 @@ export function AppShell() {
   const currentTrackArtwork = usePlayerStore((s) => s.currentTrack?.artworkUrl);
   const hydrateFromBootstrap = useLibraryStore((s) => s.hydrateFromBootstrap);
   const setPlaylists = useLibraryStore((s) => s.setPlaylists);
+  const [isOffline, setIsOffline] = useState(
+    () => typeof navigator !== 'undefined' && !navigator.onLine,
+  );
+
+  // Offline / online detection + visibility persistence
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOffline(true);
+      showToast('Offline — cached shell active; streaming resumes when online');
+    };
+    const onOnline = () => {
+      setIsOffline(false);
+      showToast('Back online');
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        void usePlayerStore.getState().persistNow();
+      }
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [showToast]);
 
   // Sync hash navigation + wire engine toast messages
   useEffect(() => {
@@ -196,6 +224,23 @@ export function AppShell() {
       <div className={styles.workspace}>
         <Sidebar />
         <main id="main-content" className={styles.main} tabIndex={-1}>
+          {isOffline && (
+            <div
+              role="status"
+              data-testid="offline-banner"
+              style={{
+                marginBottom: 14,
+                padding: '10px 14px',
+                borderRadius: 10,
+                border: '1px solid var(--border-strong)',
+                background: 'var(--bg-surface-elevated)',
+                color: 'var(--text-primary)',
+                fontSize: 13,
+              }}
+            >
+              Offline mode — cached shell and saved library metadata available. Reconnect to stream audio.
+            </div>
+          )}
           {renderPage()}
         </main>
         <RightPanel />

@@ -267,6 +267,16 @@ export class AuralisAudioEngine {
     };
     navConn?.addEventListener?.('change', onConnChange);
 
+    // Resume Web Audio on Bluetooth / USB output device connect or disconnect
+    const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+    const onDeviceChange = () => {
+      resumeIfNeeded();
+      if (this.graph) {
+        this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
+      }
+    };
+    mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
+
     this.setupMediaSessionHandlers();
 
     this.boundLifecycleCleanup = () => {
@@ -274,6 +284,7 @@ export class AuralisAudioEngine {
       window.removeEventListener('pointerdown', resumeIfNeeded);
       window.removeEventListener('pagehide', onPageHide);
       navConn?.removeEventListener?.('change', onConnChange);
+      mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       if (this.persistTimer) {
         clearInterval(this.persistTimer);
         this.persistTimer = null;
@@ -389,8 +400,20 @@ export class AuralisAudioEngine {
       }
     });
 
+    audio.addEventListener('canplay', () => {
+      if (slot.id !== this.activeDeckId) return;
+      if (this.stallTimer) {
+        clearTimeout(this.stallTimer);
+        this.stallTimer = null;
+      }
+    });
+
     audio.addEventListener('seeked', () => {
       slot.isSeeking = false;
+      if (slot.id === this.activeDeckId && this.stallTimer) {
+        clearTimeout(this.stallTimer);
+        this.stallTimer = null;
+      }
     });
 
     audio.addEventListener('pause', () => {
@@ -403,12 +426,24 @@ export class AuralisAudioEngine {
       }
     });
 
+    const armStallWatchdog = () => {
+      if (!this.stallTimer) {
+        this.stallTimer = setTimeout(() => {
+          this.stallTimer = null;
+          if (slot.id === this.activeDeckId && !audio.paused) {
+            void this.recoverActiveStream(true);
+          }
+        }, 1200);
+      }
+    };
+
     audio.addEventListener('waiting', () => {
       if (slot.id !== this.activeDeckId || audio.paused) return;
       usePlayerStore.getState().setStatus('buffering');
       // Only count mid-playback starvation as an underrun (not initial load or explicit seeks)
       if (slot.hasStartedPlaying && !slot.isSeeking) {
         usePlayerStore.getState().incrementUnderrun();
+        armStallWatchdog();
       }
     });
 
@@ -416,15 +451,7 @@ export class AuralisAudioEngine {
       if (slot.id !== this.activeDeckId || audio.paused) return;
       usePlayerStore.getState().incrementStall();
       usePlayerStore.getState().setStatus('buffering');
-
-      if (!this.stallTimer) {
-        this.stallTimer = setTimeout(() => {
-          this.stallTimer = null;
-          if (slot.id === this.activeDeckId && !audio.paused) {
-            void this.recoverActiveStream(true);
-          }
-        }, 2000);
-      }
+      armStallWatchdog();
     });
 
     audio.addEventListener('error', () => {
@@ -569,7 +596,11 @@ export class AuralisAudioEngine {
       try {
         const q = usePlayerStore.getState().quality;
         // Re-resolve fresh stream URL via MusicProvider (handles expired/failed URLs)
-        const res = await musicProvider.streamUrl(track.id, q, { ...track, previewUrl: '' });
+        const res = await musicProvider.streamUrl(track.id, q, {
+          ...track,
+          previewUrl: '',
+          streamUrl: '',
+        });
         const slot = this.activeDeck;
         slot.el.src = res.url;
         slot.el.load();

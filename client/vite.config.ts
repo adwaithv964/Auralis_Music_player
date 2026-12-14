@@ -13,9 +13,11 @@ const sha = (() => {
 
 const buildDate = new Date().toISOString().slice(0, 10);
 
+const buildTag = process.env.AURALIS_BUILD_TAG ? ` ${process.env.AURALIS_BUILD_TAG}` : '';
+
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(`${sha} ${buildDate}`),
+    __APP_VERSION__: JSON.stringify(`${sha} ${buildDate}${buildTag}`),
   },
   plugins: [
     react(),
@@ -42,6 +44,7 @@ export default defineConfig({
         ],
       },
       workbox: {
+        clientsClaim: true,
         // Precache app shell only; exclude oversized legacy hero images
         globPatterns: ['**/*.{js,css,html,woff2,svg}'],
         globIgnores: ['assets/hero_*.png', 'assets/logo_2.png'],
