@@ -98,6 +98,8 @@ export const AggregatedSearchResultSchema = z.object({
   language: z.string().default('malayalam'),
   anyLanguage: z.boolean().default(false),
   types: z.array(z.string()).default(['songs', 'artists', 'albums', 'playlists']),
+  page: z.number().default(1),
+  hasMore: z.boolean().default(false),
   topResult: SearchTopResultSchema.nullable().default(null),
   songs: z.array(TrackSchema).default([]),
   artists: z.array(SearchArtistSchema).default([]),

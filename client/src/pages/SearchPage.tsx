@@ -175,6 +175,8 @@ export function SearchPage() {
     data: AggregatedSearchResult | null;
     error: string | null;
   }>({ reqKey: '', data: null, error: null });
+  const [loadingMoreKey, setLoadingMoreKey] = useState('');
+  const loadMoreCtrlRef = useRef<AbortController | null>(null);
 
   const effectiveLang = anyLanguage ? 'all' : homeLanguage;
   const trimmed = searchQuery.trim();
@@ -189,6 +191,7 @@ export function SearchPage() {
     [reqKey, searchState],
   );
   const loading = Boolean(reqKey) && searchState.reqKey !== reqKey;
+  const loadingMore = Boolean(reqKey) && loadingMoreKey === reqKey;
   const searchError = reqKey && searchState.reqKey === reqKey ? searchState.error : null;
 
   useEffect(() => {
@@ -199,6 +202,7 @@ export function SearchPage() {
     );
     return () => {
       debouncerRef.current?.cancel();
+      loadMoreCtrlRef.current?.abort();
     };
   }, []);
 
@@ -214,9 +218,11 @@ export function SearchPage() {
   useEffect(() => {
     if (!reqKey) {
       debouncerRef.current?.cancel();
+      loadMoreCtrlRef.current?.abort();
       return;
     }
 
+    loadMoreCtrlRef.current?.abort();
     const currentKey = reqKey;
     const startEpoch = getApiSessionEpoch();
     if (trimmed) {
@@ -276,6 +282,66 @@ export function SearchPage() {
     setActiveTile(null);
     setHighlightedIdx(-1);
     inputRef.current?.focus();
+  };
+
+  const handleLoadMore = async () => {
+    if (!result || !result.hasMore || loadingMore || !reqKey) return;
+    loadMoreCtrlRef.current?.abort();
+    const ctrl = new AbortController();
+    loadMoreCtrlRef.current = ctrl;
+    const currentKey = reqKey;
+    const startEpoch = getApiSessionEpoch();
+    const nextPage = (result.page ?? 1) + 1;
+    setLoadingMoreKey(currentKey);
+
+    try {
+      const next = await (musicProvider as JioSaavnProvider).searchAll(
+        trimmed,
+        {
+          language: effectiveLang,
+          page: nextPage,
+          limit: 40,
+          ...(activeTile && !trimmed ? { tile: activeTile.id } : {}),
+          signal: ctrl.signal,
+        },
+      );
+      if (ctrl.signal.aborted || getApiSessionEpoch() !== startEpoch) return;
+      setSearchState((prev) => {
+        if (prev.reqKey !== currentKey || !prev.data) return prev;
+        const mergeById = <T extends { id: string }>(base: T[], incoming: T[]) => {
+          const seen = new Set(base.map((x) => x.id));
+          return [...base, ...incoming.filter((x) => !seen.has(x.id))];
+        };
+        const mergedSongs = mergeById(prev.data.songs, next.songs);
+        const addedNothing =
+          mergedSongs.length === prev.data.songs.length &&
+          next.artists.length === 0 &&
+          next.albums.length === 0 &&
+          next.playlists.length === 0;
+        return {
+          reqKey: currentKey,
+          error: null,
+          data: {
+            ...prev.data,
+            page: nextPage,
+            hasMore: addedNothing ? false : next.hasMore,
+            songs: mergedSongs,
+            artists: mergeById(prev.data.artists, next.artists),
+            albums: mergeById(prev.data.albums, next.albums),
+            playlists: mergeById(prev.data.playlists, next.playlists),
+          },
+        };
+      });
+    } catch (err) {
+      if ((err as Error)?.name !== 'AbortError') {
+        // Keep existing results intact on transient load-more failure
+      }
+    } finally {
+      if (loadMoreCtrlRef.current === ctrl) {
+        loadMoreCtrlRef.current = null;
+      }
+      setLoadingMoreKey((prev) => (prev === currentKey ? '' : prev));
+    }
   };
 
   const handleInputKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
@@ -779,6 +845,23 @@ export function SearchPage() {
                 onClick: () => navigate({ page: 'playlist', id: `saavn-pl-${pl.id}` }),
               }))}
             />
+          )}
+
+          {totalHits > 0 && (result?.hasMore || (result?.page ?? 1) > 1) && (
+            <div style={{ display: 'flex', justifyContent: 'center', marginTop: 18 }}>
+              {result?.hasMore ? (
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  disabled={loadingMore}
+                  onClick={() => void handleLoadMore()}
+                >
+                  {loadingMore ? 'Loading more…' : 'Load more results'}
+                </button>
+              ) : (
+                <span className={styles.quickSub}>End of results</span>
+              )}
+            </div>
           )}
         </>
       )}

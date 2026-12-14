@@ -177,18 +177,21 @@ export class JioSaavnProvider implements MusicProvider {
       language = 'malayalam',
       types = 'songs,artists,albums,playlists',
       tile = '',
+      page = 1,
       limit = 40,
       signal,
     } = options;
     const trimmed = query.trim();
     const normLang = language.trim().toLowerCase() || 'malayalam';
-    const cacheKey = `searchAll:${normLang}:${types}:${tile}:${limit}:${trimmed.toLowerCase()}`;
+    const safePage = Math.max(1, page);
+    const cacheKey = `searchAll:v2:${normLang}:${types}:${tile}:p${safePage}:${limit}:${trimmed.toLowerCase()}`;
 
     const fetchAgg = async (): Promise<AggregatedSearchResult> => {
       const params = new URLSearchParams({
         q: trimmed,
         lang: normLang,
         types,
+        page: String(safePage),
         limit: String(limit),
         ...(tile ? { tile } : {}),
       });
@@ -200,12 +203,23 @@ export class JioSaavnProvider implements MusicProvider {
       return AggregatedSearchResultSchema.parse(raw);
     };
 
+    const shouldCache = (r: AggregatedSearchResult): boolean => {
+      const hits = r.songs.length + r.artists.length + r.albums.length + r.playlists.length;
+      return hits > 0 || !r.partial;
+    };
+
     if (signal) {
       const mem = this.memCache.get(cacheKey);
       if (mem && !mem.isStale) return mem.value as AggregatedSearchResult;
       const result = await fetchAgg();
-      this.memCache.set(cacheKey, result, SEARCH_TTL_MS);
-      void setMetadataCache(cacheKey, result, SEARCH_TTL_MS);
+      if (shouldCache(result)) {
+        const ttl =
+          result.songs.length + result.artists.length + result.albums.length + result.playlists.length > 0
+            ? SEARCH_TTL_MS
+            : 30_000;
+        this.memCache.set(cacheKey, result, ttl);
+        void setMetadataCache(cacheKey, result, ttl);
+      }
       return result;
     }
 

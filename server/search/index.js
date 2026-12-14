@@ -5,7 +5,12 @@ const {
   fetchJioSaavnJson,
 } = require('../searchEngine');
 const SearchMiss = require('../models/SearchMiss');
-const { normalizeBasic } = require('./phonetic');
+const {
+  normalizeBasic,
+  compactInitialisms,
+  hasIndicScript,
+  transliterateIndicToLatin,
+} = require('./phonetic');
 const { dedupeTracks } = require('./dedupe');
 const {
   normalizeLanguage,
@@ -17,9 +22,13 @@ const {
 } = require('./rank');
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+const EMPTY_CACHE_TTL_MS = 30 * 1000;
 const ARTIST_LANG_CACHE_TTL_MS = 30 * 60 * 1000;
 const SEARCH_TIMEOUT_MS = 3000;
 const MAX_CACHE_ENTRIES = 160;
+const SEARCH_CACHE_VERSION = 'v2';
+
+const OM_RECALL_SET = new Set(['om', 'aum', 'ohm', 'o m']);
 
 const searchCache = new Map();
 const inflightMap = new Map();
@@ -234,9 +243,10 @@ async function logZeroResult({ query, language, hiddenByLanguage }) {
   }
 }
 
-async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,albums,playlists', tile = '', limit = 40 }) {
+async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,albums,playlists', tile = '', page = 1, limit = 40 }) {
   const startedAt = Date.now();
   const normLang = normalizeLanguage(lang);
+  const safePage = Math.max(1, Number(page) || 1);
   const rawQuery = String(q || '').trim();
   const effectiveQuery = tile && BROWSE_TILE_QUERIES[tile]
     ? `${normLang !== 'all' ? `${normLang} ` : ''}${BROWSE_TILE_QUERIES[tile]}`.trim()
@@ -254,6 +264,8 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
     language: normLang,
     anyLanguage: normLang === 'all',
     types: Array.from(requestedTypes),
+    page: safePage,
+    hasMore: false,
     topResult: null,
     songs: [],
     artists: [],
@@ -270,7 +282,7 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
     return emptyPayload;
   }
 
-  const cacheKey = `${normalizeBasic(effectiveQuery)}|${normLang}|${Array.from(requestedTypes).sort().join(',')}|${limit}`;
+  const cacheKey = `${SEARCH_CACHE_VERSION}|${effectiveQuery.toLowerCase()}|${normLang}|${Array.from(requestedTypes).sort().join(',')}|p${safePage}|${limit}`;
   const cachedVal = getCache(searchCache, cacheKey);
   if (cachedVal) {
     return {
@@ -292,8 +304,13 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
     const deadline = startedAt + SEARCH_TIMEOUT_MS;
     const encQ = encodeURIComponent(effectiveQuery);
     const hasLangWord = normLang !== 'all' && normalizeBasic(effectiveQuery).includes(normLang);
+    const translitQ = hasIndicScript(effectiveQuery)
+      ? transliterateIndicToLatin(effectiveQuery)
+      : '';
+    const recallBase = translitQ || effectiveQuery;
+    const compactQ = compactInitialisms(recallBase);
     const regionalQ = !hasLangWord && normLang !== 'all'
-      ? encodeURIComponent(`${effectiveQuery} ${normLang}`)
+      ? encodeURIComponent(`${recallBase} ${normLang}`)
       : null;
 
     let partial = false;
@@ -307,46 +324,70 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
     if (requestedTypes.has('songs')) {
       jobs.songs = guard(
         fetchJioSaavnJson(
-          `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encQ}&n=25&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
+          `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encQ}&n=25&p=${safePage}&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
           2800,
         ),
         2800,
       );
-      if (regionalQ) {
+      if (translitQ && translitQ.toLowerCase() !== effectiveQuery.toLowerCase()) {
+        jobs.songsTranslit = guard(
+          fetchJioSaavnJson(
+            `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encodeURIComponent(translitQ)}&n=25&p=${safePage}&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
+            2400,
+          ),
+          2400,
+        );
+      }
+      if (regionalQ && safePage === 1) {
         jobs.songsRegional = guard(
           fetchJioSaavnJson(
-            `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${regionalQ}&n=15&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
-            850,
+            `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${regionalQ}&n=20&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
+            2200,
           ),
-          850,
+          2200,
+        );
+      }
+      if (safePage === 1 && OM_RECALL_SET.has(compactQ)) {
+        const aliasRecall = compactQ === 'ohm'
+          ? `om ${normLang !== 'all' ? normLang : ''}`.trim()
+          : `ohm ${normLang !== 'all' ? normLang : ''}`.trim();
+        jobs.songsAlias = guard(
+          fetchJioSaavnJson(
+            `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encodeURIComponent(aliasRecall)}&n=12&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`,
+            1800,
+          ),
+          1800,
         );
       }
     }
     if (requestedTypes.has('albums')) {
+      const albumQ = translitQ ? encodeURIComponent(translitQ) : encQ;
       jobs.albums = guard(
         fetchJioSaavnJson(
-          `https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&q=${encQ}&n=12&p=1&_format=json&_marker=0&api_version=4`,
+          `https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&q=${albumQ}&n=12&p=${safePage}&_format=json&_marker=0&api_version=4`,
           2800,
         ),
         2800,
       );
     }
     if (requestedTypes.has('artists')) {
+      const artistQ = translitQ ? encodeURIComponent(translitQ) : encQ;
       jobs.artists = guard(
         fetchJioSaavnJson(
-          `https://www.jiosaavn.com/api.php?__call=search.getArtistResults&q=${encQ}&n=10&p=1&_format=json&_marker=0&api_version=4`,
-          850,
+          `https://www.jiosaavn.com/api.php?__call=search.getArtistResults&q=${artistQ}&n=10&p=${safePage}&_format=json&_marker=0&api_version=4`,
+          1200,
         ),
-        850,
+        1200,
       );
     }
     if (requestedTypes.has('playlists')) {
+      const plQ = translitQ ? encodeURIComponent(translitQ) : encQ;
       jobs.playlists = guard(
         fetchJioSaavnJson(
-          `https://www.jiosaavn.com/api.php?__call=search.getPlaylistResults&q=${encQ}&n=10&p=1&_format=json&_marker=0&api_version=4`,
-          850,
+          `https://www.jiosaavn.com/api.php?__call=search.getPlaylistResults&q=${plQ}&n=10&p=${safePage}&_format=json&_marker=0&api_version=4`,
+          1200,
         ),
-        850,
+        1200,
       );
     }
 
@@ -356,7 +397,12 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
 
     // 1. Map & merge raw songs/albums/artists/playlists
     const rawSongsMap = new Map();
-    for (const src of [data.songs?.results, data.songsRegional?.results]) {
+    for (const src of [
+      data.songs?.results,
+      data.songsTranslit?.results,
+      data.songsRegional?.results,
+      data.songsAlias?.results,
+    ]) {
       if (!Array.isArray(src)) continue;
       for (const item of src) {
         const mapped = mapSaavnSong(item);
@@ -367,7 +413,7 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
     // Geo-routing resilience: if direct search returned 0 songs and deadline allows, query India gateway
     const gwBase = process.env.SAAVN_GATEWAY_URL || 'https://auralis-music-player.vercel.app/api/saavn-india-gateway';
     if (requestedTypes.has('songs') && rawSongsMap.size === 0 && gwBase && deadline - Date.now() > 450) {
-      const targetUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encQ}&n=20&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+      const targetUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encodeURIComponent(recallBase)}&n=20&p=${safePage}&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
       const gwData = await guard(
         fetch(`${gwBase}?url=${encodeURIComponent(targetUrl)}`, { signal: AbortSignal.timeout(1400) }).then((r) => (r.ok ? r.json() : null)),
         1400,
@@ -451,10 +497,11 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
       );
     }
 
-    // 4. Rank & Deduplicate
+    // 4. Rank & Deduplicate (drop zero-match false positives before deduplication)
     const queryForRank = tile ? '' : rawQuery;
     const rankedSongs = songsFiltered.kept
-      .map((s) => (queryForRank ? rankSong(s, queryForRank, normLang) : { ...s, _score: s.playCount || 0 }))
+      .map((s) => (queryForRank ? rankSong(s, queryForRank, normLang) : { ...s, _score: s.playCount || 1, _matchTier: 'browse' }))
+      .filter((s) => s._score > 0)
       .sort((a, b) => b._score - a._score);
 
     const { unique: dedupedSongs } = dedupeTracks(rankedSongs);
@@ -467,26 +514,30 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
     });
 
     const finalArtists = artistsFiltered.kept
-      .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang, 6) : { ...a, _score: a.followerCount || 0 }))
+      .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang, 6) : { ...a, _score: a.followerCount || 1, _matchTier: 'browse' }))
+      .filter((a) => a._score > 0)
       .sort((a, b) => b._score - a._score)
       .slice(0, 24);
 
     const finalAlbums = albumsFiltered.kept
-      .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang) : { ...a, _score: a.songCount || 0 }))
+      .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang) : { ...a, _score: a.songCount || 1, _matchTier: 'browse' }))
+      .filter((a) => a._score > 0)
       .sort((a, b) => b._score - a._score)
       .slice(0, 24);
 
     const finalPlaylists = playlistsFiltered.kept
-      .map((p) => (queryForRank ? rankEntity(p, queryForRank, normLang) : { ...p, _score: p.songCount || 0 }))
+      .map((p) => (queryForRank ? rankEntity(p, queryForRank, normLang) : { ...p, _score: p.songCount || 1, _matchTier: 'browse' }))
+      .filter((p) => p._score > 0)
       .sort((a, b) => b._score - a._score)
       .slice(0, 24);
 
-    const topResult = pickTopResult({
-      query: rawQuery,
-      songs: rankedSongs.length ? [rankedSongs[0]] : [],
-      artists: finalArtists,
-      albums: finalAlbums,
-    });
+    const topResult = tile
+      ? null
+      : pickTopResult({
+          songs: rankedSongs.length ? [rankedSongs[0]] : [],
+          artists: finalArtists,
+          albums: finalAlbums,
+        });
 
     // Clean internal ranking fields from artists/albums/playlists
     const stripInternal = (list) =>
@@ -502,7 +553,7 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
 
     const suggestions = totalHits === 0 ? suggestSpellings(rawQuery) : [];
 
-    if (totalHits === 0 && rawQuery) {
+    if (totalHits === 0 && rawQuery && safePage === 1) {
       void logZeroResult({
         query: rawQuery,
         language: normLang,
@@ -510,11 +561,19 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
       });
     }
 
+    const songsTotal = Number(data.songs?.total ?? 0);
+    const songsTranslitTotal = Number(data.songsTranslit?.total ?? 0);
+    const hasMore =
+      (songsTotal > safePage * 25 || songsTranslitTotal > safePage * 25) ||
+      (Array.isArray(data.songs?.results) && data.songs.results.length >= 25);
+
     const payload = {
       query: rawQuery,
       language: normLang,
       anyLanguage: normLang === 'all',
       types: Array.from(requestedTypes),
+      page: safePage,
+      hasMore: Boolean(hasMore),
       topResult,
       songs: finalSongs,
       artists: stripInternal(finalArtists),
@@ -527,8 +586,10 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
       durationMs: Date.now() - startedAt,
     };
 
-    if (!partial || totalHits > 0) {
+    if (totalHits > 0 && !partial) {
       setCache(searchCache, cacheKey, payload, SEARCH_CACHE_TTL_MS);
+    } else if (totalHits === 0 && !partial) {
+      setCache(searchCache, cacheKey, payload, EMPTY_CACHE_TTL_MS);
     }
     return payload;
   })();

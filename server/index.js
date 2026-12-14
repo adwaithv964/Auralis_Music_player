@@ -1350,9 +1350,10 @@ app.get("/api/search", wrap(async (req, res) => {
   const lang  = String(req.query.lang || "malayalam").trim();
   const types = String(req.query.types || "songs,artists,albums,playlists").trim();
   const tile  = String(req.query.tile || "").trim();
+  const page  = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 40));
 
-  const payload = await searchAll({ q, lang, types, tile, limit });
+  const payload = await searchAll({ q, lang, types, tile, page, limit });
   res.json(payload);
 }));
 

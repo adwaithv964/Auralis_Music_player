@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const { manglishKey, levenshtein, fuzzyMatchToken } = require('./phonetic.js');
+const { manglishKey, levenshtein, fuzzyMatchToken, compactInitialisms, transliterateIndicToLatin } = require('./phonetic.js');
 const { dedupeTracks, detectVariant, cleanTitle } = require('./dedupe.js');
 const { filterByLanguage, rankSong, rankEntity, pickTopResult, suggestSpellings } = require('./rank.js');
 
@@ -66,4 +66,39 @@ assert.equal(topArtist?.title, 'Sushin Shyam');
 const sugg = suggestSpellings('ilumenati');
 assert.ok(sugg.includes('Illuminati'));
 
-console.log('server/search tests passed (7/7 assertions)');
+// 8. OM / Oṃ / Aum / Ohm / O.M / ॐ normalization & ranking rules
+assert.equal(compactInitialisms('O.M Special Duty'), 'om special duty');
+assert.equal(compactInitialisms('O Maahi'), 'o maahi'); // spaced words do NOT collapse
+assert.equal(transliterateIndicToLatin('ॐ'), 'om');
+assert.equal(transliterateIndicToLatin('മിന്നൽവല'), 'minnalvala');
+
+const omCandidates = [
+  { id: 'weak', title: 'Omanathinkalkidavo', artist: 'K. S. Chithra', album: 'Omanathinkalkidavo', language: 'malayalam', playCount: 9000000 },
+  { id: 'word', title: 'Om Namo Bhagavate Vasudevaya', artist: 'Sam C.S.', album: 'Mahavatar', language: 'malayalam', playCount: 100000 },
+  { id: 'alias', title: 'Ohm', artist: 'Artist', album: 'Ohm', language: 'malayalam', playCount: 50000 },
+].map((s) => rankSong(s, 'OM', 'malayalam')).sort((a, b) => b._score - a._score);
+
+assert.equal(omCandidates[0].id, 'alias');
+assert.equal(omCandidates[1].id, 'word');
+assert.equal(omCandidates[2].id, 'weak');
+
+// 9. Zero-match candidates (e.g. trending fallback for unmatched queries) are scored 0 and never forced into Top Result
+const unrelated = rankSong(
+  { id: 'u1', title: 'Darshana', artist: 'Hesham', album: 'Hridayam', language: 'malayalam', playCount: 50000000 },
+  'zzqv-no-such-auralis-track-9421',
+  'malayalam',
+);
+assert.equal(unrelated._score, 0);
+assert.equal(pickTopResult({ songs: [omCandidates[2]], artists: [], albums: [] }), null);
+
+// 10. Multi-field context: title + artist boosts exact track above compilation album
+const combo = [
+  { id: 'comp', title: 'Arikeyonnu Kandoru', artist: 'K S Harishankar', album: 'Pattinte Pavizha Mazha (Hits)', language: 'malayalam', playCount: 100000 },
+  { id: 'orig', title: 'Pavizha Mazha', artist: 'KS Harisankar', album: 'Athiran', language: 'malayalam', playCount: 900000 },
+].map((s) => rankSong(s, 'Pavizha Mazha KS Harisankar', 'malayalam')).sort((a, b) => b._score - a._score);
+assert.equal(combo[0].id, 'orig');
+
+// 11. Single-char token in "O M" does not prefix-match "O Maahi"
+assert.equal(fuzzyMatchToken('m', ['maahi']), 'none');
+
+console.log('server/search tests passed (11/11 assertions)');

@@ -147,4 +147,58 @@ describe('JioSaavnProvider', () => {
     expect(second.topResult?.title).toBe('Kaathirunnu');
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  it('does not cache partial zero-hit searchAll responses and separates OM vs Oṃ keys', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          query: 'Oṃ',
+          language: 'malayalam',
+          anyLanguage: false,
+          types: ['songs'],
+          page: 1,
+          hasMore: false,
+          topResult: null,
+          songs: [],
+          artists: [],
+          albums: [],
+          playlists: [],
+          hiddenByLanguageCount: 0,
+          suggestions: [],
+          partial: true,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          query: 'Oṃ',
+          language: 'malayalam',
+          anyLanguage: false,
+          types: ['songs'],
+          page: 1,
+          hasMore: false,
+          topResult: { type: 'song', id: 'saavn-om1', title: 'Ohm', subtitle: 'Artist', artworkUrl: '' },
+          songs: [{ id: 'saavn-om1', title: 'Ohm', artist: 'Artist', album: 'Ohm', duration: 180, language: 'malayalam', sourceType: 'saavn' }],
+          artists: [],
+          albums: [],
+          playlists: [],
+          hiddenByLanguageCount: 0,
+          suggestions: [],
+          partial: false,
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new JioSaavnProvider();
+    const ctrl1 = new AbortController();
+    const ctrl2 = new AbortController();
+    const first = await provider.searchAll('Oṃ', { language: 'malayalam', signal: ctrl1.signal });
+    expect(first.songs).toHaveLength(0);
+
+    const second = await provider.searchAll('Oṃ', { language: 'malayalam', signal: ctrl2.signal });
+    expect(second.songs).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
 });
