@@ -53,44 +53,71 @@ async function resolveTrackArtwork(track) {
     ART_CACHE_TTL_MS,
     async () => {
       // 1. Lookup original film album when film name is known (e.g., "Khalifa", "Narivetta", "Pallichattambi")
-      if (film) {
-        const albumQuery = primaryArtist ? `${film} ${primaryArtist}` : film;
-        const albumHits = await searchSaavnRawAlbums(albumQuery, track.language || 'malayalam', 8);
-        const exactAlbum = albumHits.find(
+      const findOriginalAlbum = (albumHits) =>
+        albumHits.find(
           (a) =>
             a.artworkUrl &&
             !isCompilationAlbum(a.title) &&
             (!track.language || !a.language || a.language === track.language) &&
             matchesFilmOrSong(a.title, film, songClean),
         );
-        if (exactAlbum) {
-          return {
-            artworkUrl: exactAlbum.artworkUrl,
-            resolvedAlbum: exactAlbum.title,
-            artQuality: 'original',
-          };
+
+      if (film) {
+        const queries = primaryArtist ? [`${film} ${primaryArtist}`, film] : [film];
+        for (const albumQuery of queries) {
+          const exactAlbum = findOriginalAlbum(
+            await searchSaavnRawAlbums(albumQuery, track.language || 'malayalam', 8),
+          );
+          if (exactAlbum) {
+            return {
+              artworkUrl: exactAlbum.artworkUrl,
+              resolvedAlbum: exactAlbum.title,
+              artQuality: 'original',
+            };
+          }
         }
       }
 
       // 2. Fallback: search the song itself and pick the non-compilation, same-language original release
-      const songQuery = film ? `${songClean} ${film}` : `${songClean} ${primaryArtist}`.trim();
-      const songHits = await searchSaavnRawSongs(songQuery, track.language || 'malayalam', 10);
       const wantVariant = detectVariant(track.title);
-      const matchingOriginal = songHits.find((s) => {
-        if (!s.artworkUrl || isCompilationAlbum(s.album)) return false;
-        if (track.language && s.language && s.language !== track.language) return false;
-        if (detectVariant(s.title) !== wantVariant) return false;
-        const sClean = normalizeBasic(cleanTitle(s.title));
-        const targetClean = normalizeBasic(songClean);
-        if (sClean !== targetClean) return false;
-        if (film) {
-          return (
-            normalizeBasic(s.album).includes(normalizeBasic(film)) ||
-            normalizeBasic(s.title).includes(normalizeBasic(film))
-          );
+      const findOriginalSong = (songHits) =>
+        songHits.find((s) => {
+          if (!s.artworkUrl || isCompilationAlbum(s.album)) return false;
+          if (track.language && s.language && s.language !== track.language) return false;
+          if (detectVariant(s.title) !== wantVariant) return false;
+          const sClean = normalizeBasic(cleanTitle(s.title));
+          const targetClean = normalizeBasic(songClean);
+          if (sClean !== targetClean) return false;
+          if (film) {
+            return (
+              normalizeBasic(s.album).includes(normalizeBasic(film)) ||
+              normalizeBasic(s.title).includes(normalizeBasic(film))
+            );
+          }
+          return true;
+        });
+
+      const songQuery = film ? `${songClean} ${film}` : `${songClean} ${primaryArtist}`.trim();
+      let matchingOriginal = findOriginalSong(
+        await searchSaavnRawSongs(songQuery, track.language || 'malayalam', 10),
+      );
+      if (!matchingOriginal && film) {
+        matchingOriginal = findOriginalSong(
+          await searchSaavnRawSongs(songClean, track.language || 'malayalam', 12, { viaGateway: true }),
+        );
+      }
+      if (!matchingOriginal && film) {
+        const gwAlbum = findOriginalAlbum(
+          await searchSaavnRawAlbums(film, track.language || 'malayalam', 8, { viaGateway: true }),
+        );
+        if (gwAlbum) {
+          return {
+            artworkUrl: gwAlbum.artworkUrl,
+            resolvedAlbum: gwAlbum.title,
+            artQuality: 'original',
+          };
         }
-        return true;
-      });
+      }
 
       if (matchingOriginal) {
         return {

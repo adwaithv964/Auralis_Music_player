@@ -30,7 +30,12 @@ export function SoundSheet() {
   const updateSettings = useSettingsStore((s) => s.updateSettings);
 
   const [showAllPresets, setShowAllPresets] = useState(false);
+  const [hasOpened, setHasOpened] = useState(false);
   const [metrics, setMetrics] = useState({ peakDb: -60, gainReductionDb: 0, nodeCount: 29 });
+
+  if (open && !hasOpened) {
+    setHasOpened(true);
+  }
 
   useEffect(() => {
     if (!open) return;
@@ -60,7 +65,7 @@ export function SoundSheet() {
     return () => window.clearInterval(id);
   }, [open, playbackStatus]);
 
-  if (!open) return null;
+  if (!hasOpened) return null;
 
   const albumKey = currentTrack?.album?.trim().toLowerCase() ?? '';
   const savedAlbumPresetId = albumKey ? albumPresets[albumKey] : undefined;
@@ -76,6 +81,9 @@ export function SoundSheet() {
     <div
       className={styles.backdrop}
       role="presentation"
+      hidden={!open}
+      aria-hidden={!open}
+      style={open ? undefined : { display: 'none' }}
       onClick={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}

@@ -364,6 +364,22 @@ async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,al
       }
     }
 
+    // Geo-routing resilience: if direct search returned 0 songs and deadline allows, query India gateway
+    const gwBase = process.env.SAAVN_GATEWAY_URL || 'https://auralis-music-player.vercel.app/api/saavn-india-gateway';
+    if (requestedTypes.has('songs') && rawSongsMap.size === 0 && gwBase && deadline - Date.now() > 450) {
+      const targetUrl = `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encQ}&n=20&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
+      const gwData = await guard(
+        fetch(`${gwBase}?url=${encodeURIComponent(targetUrl)}`, { signal: AbortSignal.timeout(1400) }).then((r) => (r.ok ? r.json() : null)),
+        1400,
+      );
+      if (Array.isArray(gwData?.results)) {
+        for (const item of gwData.results) {
+          const mapped = mapSaavnSong(item);
+          if (mapped && !rawSongsMap.has(mapped.id)) rawSongsMap.set(mapped.id, mapped);
+        }
+      }
+    }
+
     const rawAlbumsMap = new Map();
     for (const src of [data.albums?.results, data.albumsRegional?.results]) {
       if (!Array.isArray(src)) continue;

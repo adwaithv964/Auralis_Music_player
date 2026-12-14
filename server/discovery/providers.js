@@ -39,36 +39,60 @@ function parseJsonSafe(text) {
 /**
  * Queued JioSaavn JSON fetcher with India Gateway cloud support and timeout protection.
  */
-async function fetchSaavnQueued(url, { language = 'malayalam', timeoutMs = 5500 } = {}) {
+async function fetchSaavnQueued(
+  url,
+  { language = 'malayalam', timeoutMs = 7500, allowGatewayFallback = false } = {},
+) {
   return saavnQueue.enqueue(async () => {
     const isCloud = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
-    if (isCloud && INDIA_GATEWAY_URL) {
+    const tryGateway = async () => {
+      if (!INDIA_GATEWAY_URL) return null;
       try {
         const gUrl = `${INDIA_GATEWAY_URL}?url=${encodeURIComponent(url)}`;
         const resp = await fetch(gUrl, { signal: AbortSignal.timeout(timeoutMs) });
         if (resp.ok) {
-          const parsed = parseJsonSafe(await resp.text());
-          if (parsed) return parsed;
+          return parseJsonSafe(await resp.text());
         }
       } catch {
-        // fallback to direct
+        // ignore gateway error
       }
+      return null;
+    };
+
+    if (isCloud) {
+      const gw = await tryGateway();
+      if (gw) return gw;
     }
 
-    try {
-      const resp = await fetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
-          Accept: 'application/json, text/plain, */*',
-          Cookie: `L=${encodeURIComponent(language)}; geo=IN`,
-        },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!resp.ok) return null;
-      return parseJsonSafe(await resp.text());
-    } catch {
-      return null;
+    let directData = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const resp = await fetch(url, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36',
+            Accept: 'application/json, text/plain, */*',
+            Cookie: `L=${encodeURIComponent(language)}; geo=IN`,
+          },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (resp.ok) {
+          directData = parseJsonSafe(await resp.text());
+          if (directData) break;
+        }
+      } catch {
+        // retry transient socket/timeout
+      }
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
     }
+
+    const emptySearch =
+      allowGatewayFallback &&
+      (!directData || (Array.isArray(directData.results) && directData.results.length === 0));
+    if (emptySearch && !isCloud) {
+      const gw = await tryGateway();
+      if (gw) return gw;
+    }
+    return directData;
   });
 }
 
@@ -294,22 +318,50 @@ async function searchArtistByName(name, language = 'malayalam') {
   return first?.id ? String(first.id) : null;
 }
 
-async function searchSaavnRawSongs(query, language = 'malayalam', n = 10) {
+async function searchSaavnRawSongs(query, language = 'malayalam', n = 10, { viaGateway = false } = {}) {
   if (!query) return [];
   const fetchedAt = Date.now();
   const url = `https://www.jiosaavn.com/api.php?__call=search.getResults&q=${encodeURIComponent(query)}&n=${n}&p=1&_format=json&_marker=0&api_version=4&ctx=web6dot0`;
-  const data = await fetchSaavnQueued(url, { language });
+  let data = null;
+  if (viaGateway && INDIA_GATEWAY_URL) {
+    data = await saavnQueue.enqueue(async () => {
+      try {
+        const resp = await fetch(`${INDIA_GATEWAY_URL}?url=${encodeURIComponent(url)}`, {
+          signal: AbortSignal.timeout(7500),
+        });
+        return resp.ok ? parseJsonSafe(await resp.text()) : null;
+      } catch {
+        return null;
+      }
+    });
+  } else {
+    data = await fetchSaavnQueued(url, { language, allowGatewayFallback: true });
+  }
   if (!Array.isArray(data?.results)) return [];
   return data.results
     .map((x) => normalizeSongItem(x, 'jiosaavn:search', fetchedAt))
     .filter(Boolean);
 }
 
-async function searchSaavnRawAlbums(query, language = 'malayalam', n = 8) {
+async function searchSaavnRawAlbums(query, language = 'malayalam', n = 8, { viaGateway = false } = {}) {
   if (!query) return [];
   const fetchedAt = Date.now();
   const url = `https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&q=${encodeURIComponent(query)}&n=${n}&p=1&_format=json&_marker=0&api_version=4`;
-  const data = await fetchSaavnQueued(url, { language });
+  let data = null;
+  if (viaGateway && INDIA_GATEWAY_URL) {
+    data = await saavnQueue.enqueue(async () => {
+      try {
+        const resp = await fetch(`${INDIA_GATEWAY_URL}?url=${encodeURIComponent(url)}`, {
+          signal: AbortSignal.timeout(7500),
+        });
+        return resp.ok ? parseJsonSafe(await resp.text()) : null;
+      } catch {
+        return null;
+      }
+    });
+  } else {
+    data = await fetchSaavnQueued(url, { language, allowGatewayFallback: true });
+  }
   if (!Array.isArray(data?.results)) return [];
   return data.results.map((item) => ({
     id: String(item.id || ''),
