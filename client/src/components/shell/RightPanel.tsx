@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react';
 import { auralisEngine } from '../../engine/AudioEngine';
 import { getPresetById } from '../../engine/presets';
 import { musicProvider } from '../../providers/jiosaavn';
+import { fetchMusicVideoMatch } from '../../services/videoCompanionService';
 import {
   usePlayerStore,
   useQueueStore,
@@ -35,11 +36,30 @@ export function RightPanel() {
   const albumPresets = useSettingsStore((s) => s.albumPresets);
 
   const [nowSubTab, setNowSubTab] = useState<'details' | 'video'>('details');
+  const [noMatchTrackId, setNoMatchTrackId] = useState<string>('');
   const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
     trackId: '',
     lines: null,
   });
   const [dragIdx, setDragIdx] = useState<number | null>(null);
+
+  const showToast = useUiStore((s) => s.showToast);
+
+  // Zero-quota cache-only check to hide Video tab immediately for songs already confirmed no_match
+  useEffect(() => {
+    if (!currentTrack?.id) return;
+    let active = true;
+    void fetchMusicVideoMatch(currentTrack, { cacheOnly: true }).then((res) => {
+      if (!active) return;
+      if (!res.found && res.status === 'no_match') {
+        setNoMatchTrackId(currentTrack.id);
+        setNowSubTab('details');
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentTrack]);
 
   const lyrics =
     currentTrack?.id && lyricsState.trackId === currentTrack.id ? lyricsState.lines : null;
@@ -108,18 +128,27 @@ export function RightPanel() {
                 >
                   Art &amp; Info
                 </button>
-                <button
-                  type="button"
-                  className={`${styles.tab}${nowSubTab === 'video' ? ` ${styles.tabActive}` : ''}`}
-                  onClick={() => setNowSubTab('video')}
-                >
-                  Music Video
-                </button>
+                {noMatchTrackId !== currentTrack.id && (
+                  <button
+                    type="button"
+                    className={`${styles.tab}${nowSubTab === 'video' ? ` ${styles.tabActive}` : ''}`}
+                    onClick={() => setNowSubTab('video')}
+                  >
+                    Music Video
+                  </button>
+                )}
               </div>
 
-              {nowSubTab === 'video' ? (
+              {nowSubTab === 'video' && noMatchTrackId !== currentTrack.id ? (
                 <Suspense fallback={<p style={{ color: 'var(--text-secondary)' }}>Loading video…</p>}>
-                  <MusicVideoTab track={currentTrack} />
+                  <MusicVideoTab
+                    track={currentTrack}
+                    onNoMatch={(id) => {
+                      setNoMatchTrackId(id);
+                      setNowSubTab('details');
+                      showToast('Official music video unavailable for this track');
+                    }}
+                  />
                 </Suspense>
               ) : (
                 <>

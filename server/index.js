@@ -50,7 +50,12 @@ const {
   resolveVerifiedAudioStream,
 } = require('./searchEngine');
 const { searchAll } = require('./search');
-const { findBestMusicVideo } = require('./videoCompanionService');
+const {
+  findBestMusicVideo,
+  updateTrackOffset,
+  setAdminVideoOverride,
+  getQuotaStatus,
+} = require('./videoCompanionService');
 const jwt        = require('jsonwebtoken');
 const bcrypt     = require('bcryptjs');
 const cookieParser = require('cookie-parser');
@@ -1068,7 +1073,7 @@ app.get("/api/youtube/resolve", wrap(async (req, res) => {
 app.get("/api/youtube/video-match", wrap(async (req, res) => {
   const reqId = req.headers['x-request-id'] || req.query.requestId || Math.random().toString(36).slice(2, 8);
   res.setHeader('X-Request-Id', reqId);
-  const { title, artist, album, duration, language, trackId } = req.query;
+  const { title, artist, album, duration, language, trackId, cacheOnly } = req.query;
   if (!title) return res.status(400).json({ error: "title required", requestId: reqId });
 
   const track = {
@@ -1080,8 +1085,36 @@ app.get("/api/youtube/video-match", wrap(async (req, res) => {
     language: language || '',
   };
 
-  const match = await findBestMusicVideo(track);
+  const match = await findBestMusicVideo(track, { cacheOnly: cacheOnly === '1' || cacheOnly === 'true' });
   return res.json({ ...match, requestId: reqId });
+}));
+
+app.patch("/api/video-map/:trackId/offset", optionalAuth, wrap(async (req, res) => {
+  const offsetSec = Number(req.body?.offsetSec);
+  if (!Number.isFinite(offsetSec)) {
+    return res.status(400).json({ error: "offsetSec must be a number" });
+  }
+  const result = await updateTrackOffset(req.params.trackId, offsetSec);
+  res.json(result);
+}));
+
+app.put("/api/video-map/:trackId/override", requireAuth, wrap(async (req, res) => {
+  const { videoId = '', videoUrl = '', offsetSec = 0, remove = false } = req.body || {};
+  if (videoId && !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+    return res.status(400).json({ error: "Invalid YouTube videoId" });
+  }
+  const result = await setAdminVideoOverride({
+    trackId: req.params.trackId,
+    videoId,
+    videoUrl,
+    offsetSec,
+    remove: Boolean(remove),
+  });
+  res.json(result);
+}));
+
+app.get("/api/video-map/quota", wrap(async (_req, res) => {
+  res.json(await getQuotaStatus());
 }));
 
 // ── Direct lookup by title+artist+album with strict verification ────────────

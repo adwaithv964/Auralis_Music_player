@@ -69,6 +69,13 @@ function getBufferedAhead(audio: HTMLAudioElement): number {
   return 0;
 }
 
+export type AudioSyncEvent =
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'seeked' }
+  | { type: 'waiting' }
+  | { type: 'playing' };
+
 interface DeckSlot {
   id: DeckId;
   el: HTMLAudioElement;
@@ -104,6 +111,7 @@ export class AuralisAudioEngine {
   private eventTrack: Track | null = null;
   private sent30s = false;
   private sentComplete = false;
+  private syncListeners = new Set<(ev: AudioSyncEvent) => void>();
 
   constructor() {
     const makeDeck = (id: DeckId): DeckSlot => {
@@ -150,6 +158,38 @@ export class AuralisAudioEngine {
 
   private emitToast(msg: string): void {
     this.toastListener?.(msg);
+  }
+
+  subscribeVideoSync(listener: (ev: AudioSyncEvent) => void): () => void {
+    this.syncListeners.add(listener);
+    return () => {
+      this.syncListeners.delete(listener);
+    };
+  }
+
+  private emitVideoSync(ev: AudioSyncEvent): void {
+    for (const listener of this.syncListeners) {
+      try {
+        listener(ev);
+      } catch {
+        // isolate subscriber errors from audio deck events
+      }
+    }
+  }
+
+  getCurrentTime(): number {
+    return this.activeDeck.el.currentTime || 0;
+  }
+
+  getDuration(): number {
+    const dur = this.activeDeck.el.duration;
+    if (dur && Number.isFinite(dur)) return dur;
+    return usePlayerStore.getState().currentTrack?.duration || 0;
+  }
+
+  isPlaying(): boolean {
+    const el = this.activeDeck.el;
+    return Boolean(!el.paused && !el.ended && el.currentSrc);
   }
 
   private get activeDeck(): DeckSlot {
@@ -412,6 +452,8 @@ export class AuralisAudioEngine {
       if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'playing';
       }
+      this.emitVideoSync({ type: 'playing' });
+      this.emitVideoSync({ type: 'play' });
     });
 
     audio.addEventListener('canplay', () => {
@@ -428,6 +470,9 @@ export class AuralisAudioEngine {
         clearTimeout(this.stallTimer);
         this.stallTimer = null;
       }
+      if (slot.id === this.activeDeckId) {
+        this.emitVideoSync({ type: 'seeked' });
+      }
     });
 
     audio.addEventListener('pause', () => {
@@ -438,6 +483,7 @@ export class AuralisAudioEngine {
       if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
         navigator.mediaSession.playbackState = 'paused';
       }
+      this.emitVideoSync({ type: 'pause' });
     });
 
     const armStallWatchdog = () => {
@@ -459,6 +505,7 @@ export class AuralisAudioEngine {
         usePlayerStore.getState().incrementUnderrun();
         armStallWatchdog();
       }
+      this.emitVideoSync({ type: 'waiting' });
     });
 
     audio.addEventListener('stalled', () => {
@@ -466,6 +513,7 @@ export class AuralisAudioEngine {
       usePlayerStore.getState().incrementStall();
       usePlayerStore.getState().setStatus('buffering');
       armStallWatchdog();
+      this.emitVideoSync({ type: 'waiting' });
     });
 
     audio.addEventListener('error', () => {

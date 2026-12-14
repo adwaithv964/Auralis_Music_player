@@ -34,6 +34,7 @@ export const TrackSchema = z.object({
   fetchedAt: z.number().optional(),
   rankReason: z.string().optional(),
   cluster: z.string().optional(),
+  videoUrl: z.string().optional(),
 }).passthrough();
 
 export type Track = z.infer<typeof TrackSchema>;
