@@ -21,6 +21,7 @@ export interface QueueState {
   setShuffle: (enabled: boolean) => void;
   nextTrack: () => Track | null;
   prevTrack: () => Track | null;
+  resetQueue: () => void;
   hydrateQueue: (data: {
     queue?: Track[];
     activeList?: Track[];
@@ -116,6 +117,15 @@ export const useQueueStore = create<QueueState>((set, get) => ({
     set({ activeIndex: prevIdx });
     return activeList[prevIdx] ?? null;
   },
+
+  resetQueue: () =>
+    set({
+      queue: [],
+      activeList: [],
+      activeIndex: -1,
+      shuffle: false,
+      repeat: 'off',
+    }),
 
   hydrateQueue: (data) =>
     set((state) => ({

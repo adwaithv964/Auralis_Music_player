@@ -36,6 +36,7 @@ export const usePlaybackClockStore = create<PlaybackClockState>((set) => ({
 }));
 
 export interface PlayerState {
+  activeOwnerId: string | null;
   currentTrack: Track | null;
   status: PlaybackStatus;
   activeDeck: DeckId;
@@ -43,6 +44,7 @@ export interface PlayerState {
   stallCount: number;
   underruns: number;
   errorMessage: string | null;
+  setActiveOwnerId: (ownerId: string | null) => void;
   setTrack: (track: Track | null) => void;
   setStatus: (status: PlaybackStatus, errorMessage?: string | null) => void;
   setActiveDeck: (deck: DeckId) => void;
@@ -50,11 +52,13 @@ export interface PlayerState {
   incrementStall: () => void;
   incrementUnderrun: () => void;
   resetStalls: () => void;
+  resetPlayer: (nextOwnerId?: string | null) => void;
   hydratePlayer: (snapshot: PlaybackSnapshot) => void;
   persistNow: () => Promise<void>;
 }
 
 export const usePlayerStore = create<PlayerState>((set, get) => ({
+  activeOwnerId: 'anon',
   currentTrack: null,
   status: 'idle',
   activeDeck: 'A',
@@ -63,9 +67,25 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   underruns: 0,
   errorMessage: null,
 
-  setTrack: (track) => set({ currentTrack: track, errorMessage: null }),
+  setActiveOwnerId: (activeOwnerId) => set({ activeOwnerId }),
 
-  setStatus: (status, errorMessage = null) => set({ status, errorMessage }),
+  setTrack: (track) => {
+    if (!get().activeOwnerId && track !== null) return;
+    set({ currentTrack: track, errorMessage: null });
+  },
+
+  setStatus: (status, errorMessage = null) => {
+    const st = get();
+    if (!st.activeOwnerId) {
+      set({ status: 'idle', errorMessage: null });
+      return;
+    }
+    if (status === 'paused' && !st.currentTrack) {
+      set({ status: 'idle', errorMessage: null });
+      return;
+    }
+    set({ status, errorMessage });
+  },
 
   setActiveDeck: (activeDeck) => set({ activeDeck }),
 
@@ -77,7 +97,23 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   resetStalls: () => set({ stallCount: 0 }),
 
+  resetPlayer: (nextOwnerId = null) => {
+    set({
+      activeOwnerId: nextOwnerId,
+      currentTrack: null,
+      status: 'idle',
+      activeDeck: 'A',
+      quality: '320',
+      stallCount: 0,
+      underruns: 0,
+      errorMessage: null,
+    });
+    usePlaybackClockStore.getState().resetClock();
+    useQueueStore.getState().resetQueue();
+  },
+
   hydratePlayer: (snapshot) => {
+    if (!get().activeOwnerId) return;
     set({
       currentTrack: snapshot.currentTrack,
       quality: snapshot.quality,
@@ -96,7 +132,8 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   },
 
   persistNow: async () => {
-    const { currentTrack, quality } = get();
+    const { activeOwnerId, currentTrack, quality } = get();
+    if (!activeOwnerId) return;
     const { queue, activeList, activeIndex, shuffle, repeat } = useQueueStore.getState();
     const { elapsedSec } = usePlaybackClockStore.getState();
 
@@ -111,16 +148,19 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
         }
       : null;
 
-    await savePlaybackSnapshot({
-      currentTrack: safeTrack,
-      queue,
-      activeList,
-      activeIndex,
-      positionSec: Math.floor(elapsedSec),
-      shuffle,
-      repeat,
-      quality,
-      updatedAt: Date.now(),
-    });
+    await savePlaybackSnapshot(
+      {
+        currentTrack: safeTrack,
+        queue,
+        activeList,
+        activeIndex,
+        positionSec: Math.floor(elapsedSec),
+        shuffle,
+        repeat,
+        quality,
+        updatedAt: Date.now(),
+      },
+      activeOwnerId,
+    );
   },
 }));

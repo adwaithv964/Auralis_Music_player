@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { saveSettingsToDb } from '../persistence/db';
 import type { MigratedLegacySettings } from '../persistence/migrate';
+import { api } from '../services/api';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type AccentMode = 'artwork' | 'turmeric' | 'terracotta' | 'sage' | 'slate';
@@ -63,6 +64,7 @@ export interface SleepTimerState {
 }
 
 export interface SettingsState {
+  activeOwnerId: string | null;
   theme: ThemeMode;
   accentMode: AccentMode;
   accent: string;
@@ -88,7 +90,15 @@ export interface SettingsState {
     partial: Partial<
       Omit<
         SettingsState,
-        'dsp' | 'updateSettings' | 'updateDsp' | 'hydrateSettings' | 'setAlbumPreset' | 'setSleepTimer' | 'cancelSleepTimer'
+        | 'activeOwnerId'
+        | 'dsp'
+        | 'updateSettings'
+        | 'updateDsp'
+        | 'hydrateSettings'
+        | 'resetSettings'
+        | 'setAlbumPreset'
+        | 'setSleepTimer'
+        | 'cancelSleepTimer'
       >
     >,
   ) => void;
@@ -96,6 +106,7 @@ export interface SettingsState {
   setAlbumPreset: (albumKey: string, presetId: string) => void;
   setSleepTimer: (mode: SleepTimerState['mode'], minutes?: number) => void;
   cancelSleepTimer: () => void;
+  resetSettings: (nextOwnerId?: string | null) => void;
   hydrateSettings: (legacy: MigratedLegacySettings | null, mongoPrefs?: Record<string, unknown>) => void;
 }
 
@@ -139,7 +150,8 @@ const DEFAULT_DSP: DspPreferences = {
   earFatigueControl: 1.5,
 };
 
-const APPEARANCE_LS_KEY = 'auralis:appearance_v1';
+const APPEARANCE_LS_PREFIX = 'auralis:appearance_v1';
+const SETTINGS_V2_LS_PREFIX = 'auralis:settings_v2';
 
 interface PersistedAppearance {
   theme?: ThemeMode;
@@ -153,9 +165,21 @@ interface PersistedAppearance {
   language?: string;
 }
 
-function readAppearanceFromLs(): PersistedAppearance {
+function appearanceKey(ownerId: string | null): string | null {
+  if (!ownerId) return null;
+  return `${APPEARANCE_LS_PREFIX}:${ownerId}`;
+}
+
+function settingsV2Key(ownerId: string | null): string | null {
+  if (!ownerId) return null;
+  return ownerId === 'anon' ? SETTINGS_V2_LS_PREFIX : `${SETTINGS_V2_LS_PREFIX}:${ownerId}`;
+}
+
+function readAppearanceFromLs(ownerId: string | null): PersistedAppearance {
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(APPEARANCE_LS_KEY) : null;
+    const key = appearanceKey(ownerId);
+    if (!key || typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(key);
     if (!raw) return {};
     return JSON.parse(raw) as PersistedAppearance;
   } catch {
@@ -163,9 +187,10 @@ function readAppearanceFromLs(): PersistedAppearance {
   }
 }
 
-function writeAppearanceToLs(st: SettingsState): void {
+function writeAppearanceToLs(ownerId: string | null, st: SettingsState): void {
   try {
-    if (typeof localStorage === 'undefined') return;
+    const key = appearanceKey(ownerId);
+    if (!key || typeof localStorage === 'undefined') return;
     const payload: PersistedAppearance = {
       theme: st.theme,
       accentMode: st.accentMode,
@@ -177,25 +202,38 @@ function writeAppearanceToLs(st: SettingsState): void {
       defaultSidebarCollapsed: st.defaultSidebarCollapsed,
       language: st.language,
     };
-    localStorage.setItem(APPEARANCE_LS_KEY, JSON.stringify(payload));
+    localStorage.setItem(key, JSON.stringify(payload));
   } catch {
     // ignore quota errors
   }
 }
 
-const initialAppearance = readAppearanceFromLs();
+const VALID_LANGUAGES: Record<string, string> = {
+  malayalam: 'Malayalam',
+  tamil: 'Tamil',
+  hindi: 'Hindi',
+  english: 'English',
+  all: 'All',
+};
 
-export const useSettingsStore = create<SettingsState>((set, get) => ({
-  theme: initialAppearance.theme ?? 'dark',
-  accentMode: initialAppearance.accentMode ?? 'artwork',
+function normalizeUiLanguage(raw: unknown): string | null {
+  if (typeof raw !== 'string' || !raw.trim()) return null;
+  // Legacy Mongo User default was lowercase 'english' before v3; preserve explicit 'English'
+  if (raw === 'english') return null;
+  return VALID_LANGUAGES[raw.trim().toLowerCase()] ?? null;
+}
+
+const DEFAULT_SETTINGS_VALUES = {
+  theme: 'dark' as ThemeMode,
+  accentMode: 'artwork' as AccentMode,
   accent: '#D9A441',
-  useAlbumTint: initialAppearance.useAlbumTint ?? true,
-  density: initialAppearance.density ?? 'comfortable',
-  cardSize: initialAppearance.cardSize ?? 'medium',
-  reducedMotion: initialAppearance.reducedMotion ?? false,
-  defaultRightPanel: initialAppearance.defaultRightPanel ?? 'now',
-  defaultSidebarCollapsed: initialAppearance.defaultSidebarCollapsed ?? false,
-  language: initialAppearance.language ?? 'Malayalam',
+  useAlbumTint: true,
+  density: 'comfortable' as DensityMode,
+  cardSize: 'medium' as CardSizeMode,
+  reducedMotion: false,
+  defaultRightPanel: 'now' as DefaultRightPanelMode,
+  defaultSidebarCollapsed: false,
+  language: 'Malayalam',
   volume: 62,
   muted: false,
   crossfadeSec: 0,
@@ -203,9 +241,14 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   videoCompanionEnabled: false,
   rememberAlbumPreset: true,
   defaultPresetId: 'reference',
-  albumPresets: {},
-  sleepTimer: { mode: 'off', endsAt: null, label: 'Off' },
+  albumPresets: {} as Record<string, string>,
+  sleepTimer: { mode: 'off', endsAt: null, label: 'Off' } as SleepTimerState,
   dsp: DEFAULT_DSP,
+};
+
+export const useSettingsStore = create<SettingsState>((set, get) => ({
+  activeOwnerId: 'anon',
+  ...DEFAULT_SETTINGS_VALUES,
   appVersion: typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev',
 
   updateSettings: (partial) => {
@@ -219,13 +262,31 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       return next;
     });
     const st = get();
-    writeAppearanceToLs(st);
-    void saveSettingsToDb({
-      ...st.dsp,
-      albumPresets: st.albumPresets,
-      rememberAlbumPreset: st.rememberAlbumPreset,
-      defaultPresetId: st.defaultPresetId,
-    });
+    if (!st.activeOwnerId) return;
+    writeAppearanceToLs(st.activeOwnerId, st);
+    void saveSettingsToDb(
+      {
+        ...st.dsp,
+        albumPresets: st.albumPresets,
+        rememberAlbumPreset: st.rememberAlbumPreset,
+        defaultPresetId: st.defaultPresetId,
+      },
+      st.activeOwnerId,
+    );
+    if (st.activeOwnerId.startsWith('user:')) {
+      const remotePatch: Record<string, unknown> = {};
+      if (partial.theme !== undefined) remotePatch.theme = st.theme;
+      if (partial.language !== undefined) remotePatch.language = st.language;
+      if (partial.volume !== undefined) remotePatch.volume = st.volume;
+      if (partial.crossfadeSec !== undefined) remotePatch.crossfade = st.crossfadeSec;
+      if (partial.gapless !== undefined) remotePatch.gapless = st.gapless;
+      if (partial.reducedMotion !== undefined) remotePatch.reducedMotion = st.reducedMotion;
+      if (partial.density !== undefined) remotePatch.compact = st.density === 'compact';
+      if (partial.accentMode !== undefined) remotePatch.accent = st.accentMode;
+      if (Object.keys(remotePatch).length > 0) {
+        void api.updatePreferences(remotePatch).catch(() => {});
+      }
+    }
   },
 
   updateDsp: (partial) => {
@@ -233,27 +294,35 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       dsp: { ...state.dsp, ...partial },
       defaultPresetId: partial.activeProfile ?? state.defaultPresetId,
     }));
-    const next = get().dsp;
-    try {
-      localStorage.setItem(
-        'auralis:settings_v2',
-        JSON.stringify({
-          schemaVersion: 2,
-          ...next,
-          albumPresets: get().albumPresets,
-          rememberAlbumPreset: get().rememberAlbumPreset,
-          defaultPresetId: get().defaultPresetId,
-        }),
-      );
-    } catch {
-      // ignore quota errors
+    const st = get();
+    if (!st.activeOwnerId) return;
+    const next = st.dsp;
+    const lsKey = settingsV2Key(st.activeOwnerId);
+    if (lsKey) {
+      try {
+        localStorage.setItem(
+          lsKey,
+          JSON.stringify({
+            schemaVersion: 2,
+            ...next,
+            albumPresets: st.albumPresets,
+            rememberAlbumPreset: st.rememberAlbumPreset,
+            defaultPresetId: st.defaultPresetId,
+          }),
+        );
+      } catch {
+        // ignore quota errors
+      }
     }
-    void saveSettingsToDb({
-      ...next,
-      albumPresets: get().albumPresets,
-      rememberAlbumPreset: get().rememberAlbumPreset,
-      defaultPresetId: get().defaultPresetId,
-    });
+    void saveSettingsToDb(
+      {
+        ...next,
+        albumPresets: st.albumPresets,
+        rememberAlbumPreset: st.rememberAlbumPreset,
+        defaultPresetId: st.defaultPresetId,
+      },
+      st.activeOwnerId,
+    );
   },
 
   setAlbumPreset: (albumKey, presetId) => {
@@ -262,26 +331,33 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       albumPresets: { ...state.albumPresets, [albumKey]: presetId },
     }));
     const st = get();
-    try {
-      localStorage.setItem(
-        'auralis:settings_v2',
-        JSON.stringify({
-          schemaVersion: 2,
-          ...st.dsp,
-          albumPresets: st.albumPresets,
-          rememberAlbumPreset: st.rememberAlbumPreset,
-          defaultPresetId: st.defaultPresetId,
-        }),
-      );
-    } catch {
-      // ignore
+    if (!st.activeOwnerId) return;
+    const lsKey = settingsV2Key(st.activeOwnerId);
+    if (lsKey) {
+      try {
+        localStorage.setItem(
+          lsKey,
+          JSON.stringify({
+            schemaVersion: 2,
+            ...st.dsp,
+            albumPresets: st.albumPresets,
+            rememberAlbumPreset: st.rememberAlbumPreset,
+            defaultPresetId: st.defaultPresetId,
+          }),
+        );
+      } catch {
+        // ignore
+      }
     }
-    void saveSettingsToDb({
-      ...st.dsp,
-      albumPresets: st.albumPresets,
-      rememberAlbumPreset: st.rememberAlbumPreset,
-      defaultPresetId: st.defaultPresetId,
-    });
+    void saveSettingsToDb(
+      {
+        ...st.dsp,
+        albumPresets: st.albumPresets,
+        rememberAlbumPreset: st.rememberAlbumPreset,
+        defaultPresetId: st.defaultPresetId,
+      },
+      st.activeOwnerId,
+    );
   },
 
   setSleepTimer: (mode, minutes = 15) => {
@@ -304,8 +380,28 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   cancelSleepTimer: () => set({ sleepTimer: { mode: 'off', endsAt: null, label: 'Off' } }),
 
+  resetSettings: (nextOwnerId = null) => {
+    const saved = readAppearanceFromLs(nextOwnerId);
+    const accentMode = saved.accentMode ?? DEFAULT_SETTINGS_VALUES.accentMode;
+    set((state) => ({
+      ...state,
+      ...DEFAULT_SETTINGS_VALUES,
+      activeOwnerId: nextOwnerId,
+      theme: saved.theme ?? DEFAULT_SETTINGS_VALUES.theme,
+      accentMode,
+      useAlbumTint: saved.useAlbumTint ?? accentMode === 'artwork',
+      density: saved.density ?? DEFAULT_SETTINGS_VALUES.density,
+      cardSize: saved.cardSize ?? DEFAULT_SETTINGS_VALUES.cardSize,
+      reducedMotion: saved.reducedMotion ?? DEFAULT_SETTINGS_VALUES.reducedMotion,
+      defaultRightPanel: saved.defaultRightPanel ?? DEFAULT_SETTINGS_VALUES.defaultRightPanel,
+      defaultSidebarCollapsed: saved.defaultSidebarCollapsed ?? DEFAULT_SETTINGS_VALUES.defaultSidebarCollapsed,
+      language: saved.language ?? DEFAULT_SETTINGS_VALUES.language,
+    }));
+  },
+
   hydrateSettings: (legacy, mongoPrefs) => {
     set((state) => {
+      if (!state.activeOwnerId) return state;
       const legacyRecord = (legacy ?? {}) as Record<string, unknown>;
       const nextDsp: DspPreferences = {
         ...state.dsp,
@@ -328,22 +424,30 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           ? legacyRecord.defaultPresetId
           : nextDsp.activeProfile || state.defaultPresetId;
 
+      const savedLs = readAppearanceFromLs(state.activeOwnerId);
       const theme: ThemeMode =
-        mongoPrefs?.theme === 'light' || mongoPrefs?.theme === 'dark' || mongoPrefs?.theme === 'system'
+        savedLs.theme ??
+        (mongoPrefs?.theme === 'light' || mongoPrefs?.theme === 'dark' || mongoPrefs?.theme === 'system'
           ? mongoPrefs.theme
-          : state.theme;
-      const savedLs = readAppearanceFromLs();
-      const language =
-        savedLs.language ||
-        (typeof mongoPrefs?.language === 'string' && mongoPrefs.language && mongoPrefs.language !== 'english'
-          ? mongoPrefs.language
-          : state.language);
+          : state.theme);
+      const remoteLang = normalizeUiLanguage(mongoPrefs?.language);
+      const language = savedLs.language || remoteLang || state.language;
       const volume = typeof mongoPrefs?.volume === 'number' ? mongoPrefs.volume : state.volume;
       const crossfadeSec =
         typeof mongoPrefs?.crossfade === 'number'
           ? Math.max(0, Math.min(12, mongoPrefs.crossfade))
           : state.crossfadeSec;
       const gapless = typeof mongoPrefs?.gapless === 'boolean' ? mongoPrefs.gapless : state.gapless;
+      const reducedMotion =
+        savedLs.reducedMotion ??
+        (typeof mongoPrefs?.reducedMotion === 'boolean' ? mongoPrefs.reducedMotion : state.reducedMotion);
+      const density: DensityMode =
+        savedLs.density ??
+        (typeof mongoPrefs?.compact === 'boolean'
+          ? mongoPrefs.compact
+            ? 'compact'
+            : 'comfortable'
+          : state.density);
 
       return {
         ...state,
@@ -352,6 +456,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         volume,
         crossfadeSec,
         gapless,
+        reducedMotion,
+        density,
         albumPresets,
         rememberAlbumPreset,
         defaultPresetId,

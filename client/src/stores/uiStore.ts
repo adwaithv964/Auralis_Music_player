@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { auralisEngine } from '../engine/AudioEngine';
 import { musicProvider } from '../providers/jiosaavn';
 import type { ShelvesResponse, Track, TrendingResponse } from '../providers/schemas';
-import { api } from '../services/api';
+import { api, getApiSessionEpoch } from '../services/api';
 import { trackPlayEvent } from '../services/events';
 import { useLibraryStore } from './libraryStore';
 import { useQueueStore } from './queueStore';
@@ -113,6 +113,7 @@ interface UiState {
     mood?: string,
     options?: { force?: boolean; background?: boolean },
   ) => Promise<void>;
+  resetUiForIdentity: (options?: { resetRoute?: boolean }) => void;
   playTrackList: (tracks: Track[], startTrack: Track) => Promise<void>;
   toggleFavorite: (track: Track) => Promise<void>;
 }
@@ -216,6 +217,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   },
 
   loadHomeData: async (language, mood = '', options = {}) => {
+    const startEpoch = getApiSessionEpoch();
     const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
     const background = Boolean(options.background);
     if (!background) {
@@ -229,6 +231,7 @@ export const useUiStore = create<UiState>((set, get) => ({
             types: 'songs',
             limit: 40,
           });
+          if (getApiSessionEpoch() !== startEpoch) return;
           set({ moodTracks: agg.songs, externalTracks: agg.songs });
         } else {
           const searchRes = await musicProvider.search('', {
@@ -237,6 +240,7 @@ export const useUiStore = create<UiState>((set, get) => ({
             page: 0,
             limit: 40,
           });
+          if (getApiSessionEpoch() !== startEpoch) return;
           set({ moodTracks: searchRes.tracks, externalTracks: searchRes.tracks });
         }
         return;
@@ -249,6 +253,7 @@ export const useUiStore = create<UiState>((set, get) => ({
           etag: sameLang ? get().shelvesEtag : null,
           force: options.force,
         });
+        if (getApiSessionEpoch() !== startEpoch) return;
         if (res.notModified && sameLang) {
           set({ shelvesFetchedAt: Date.now() });
           return;
@@ -275,13 +280,47 @@ export const useUiStore = create<UiState>((set, get) => ({
 
       // Fallback only if provider has no shelves() implementation
       const trendingRes = await musicProvider.trending(normLang);
+      if (getApiSessionEpoch() !== startEpoch) return;
       set({ trending: trendingRes });
     } catch {
       // keep existing data on transient offline error (stale-if-error)
     } finally {
-      if (!background) {
+      if (!background && getApiSessionEpoch() === startEpoch) {
         set({ isLoadingCatalog: false });
       }
+    }
+  },
+
+  resetUiForIdentity: ({ resetRoute = false } = {}) => {
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+    const settingsState = useSettingsStore.getState();
+    set((state) => ({
+      route: resetRoute ? { page: 'home' } : state.route,
+      sidebarCollapsed: settingsState.defaultSidebarCollapsed,
+      libraryFilter: 'all',
+      librarySort: 'recent',
+      rightPanel: settingsState.defaultRightPanel,
+      mobileNowOpen: false,
+      soundSheetOpen: false,
+      fullscreenNowOpen: false,
+      mood: '',
+      searchQuery: '',
+      externalTracks: [],
+      trending: null,
+      shelvesData: null,
+      shelvesEtag: null,
+      shelvesFetchedAt: 0,
+      moodTracks: [],
+      isLoadingCatalog: false,
+      contextMenu: null,
+      playlistModalTrack: null,
+      toastMessage: null,
+    }));
+    if (resetRoute && typeof window !== 'undefined' && window.location.hash !== '#home') {
+      window.history.replaceState({ page: 'home' }, '', '#home');
     }
   },
 

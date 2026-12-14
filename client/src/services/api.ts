@@ -8,6 +8,8 @@ import {
 import { z } from 'zod';
 
 let _token: string | null = null;
+let _ownerId: string | null = null;
+let _epoch = 0;
 let _refreshFn: (() => Promise<string>) | null = null;
 let _onLogout: (() => void) | null = null;
 
@@ -15,12 +17,32 @@ export function getApiToken(): string | null {
   return _token;
 }
 
+export function getApiOwnerId(): string | null {
+  return _ownerId;
+}
+
+export function getApiSessionEpoch(): number {
+  return _epoch;
+}
+
+export function bumpApiSessionEpoch(): number {
+  _epoch += 1;
+  _pendingRefreshPromise = null;
+  return _epoch;
+}
+
 export function setApiToken(
   token: string | null,
   refreshFn: (() => Promise<string>) | null,
   onLogout: (() => void) | null,
+  ownerId: string | null = null,
 ): void {
+  if (ownerId !== _ownerId || (!token && _token)) {
+    _epoch += 1;
+    _pendingRefreshPromise = null;
+  }
   _token = token;
+  _ownerId = ownerId;
   _refreshFn = refreshFn;
   _onLogout = onLogout;
 }
@@ -33,6 +55,8 @@ interface AuthFetchOptions extends RequestInit {
 }
 
 async function authFetch(url: string, options: AuthFetchOptions = {}, retry = true): Promise<Response> {
+  const reqEpoch = _epoch;
+  const reqOwner = _ownerId;
   const headers: Record<string, string> = {
     ...(options.headers as Record<string, string> | undefined),
     ...(options.json !== undefined ? JSON_HEADERS : {}),
@@ -61,6 +85,10 @@ async function authFetch(url: string, options: AuthFetchOptions = {}, retry = tr
     clearTimeout(timeoutId);
   }
 
+  if (_epoch !== reqEpoch || _ownerId !== reqOwner) {
+    throw new Error('Identity changed during request');
+  }
+
   if (res.status === 401 && retry && _refreshFn) {
     try {
       if (!_pendingRefreshPromise) {
@@ -69,10 +97,15 @@ async function authFetch(url: string, options: AuthFetchOptions = {}, retry = tr
         });
       }
       const newToken = await _pendingRefreshPromise;
+      if (_epoch !== reqEpoch || _ownerId !== reqOwner) {
+        throw new Error('Identity changed during refresh');
+      }
       _token = newToken;
       return authFetch(url, options, false);
     } catch {
-      _onLogout?.();
+      if (_epoch === reqEpoch && _ownerId === reqOwner) {
+        _onLogout?.();
+      }
       throw new Error('Session expired — please log in again');
     }
   }

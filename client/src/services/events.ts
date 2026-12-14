@@ -1,5 +1,5 @@
 import type { Track } from '../providers/schemas';
-import { getApiToken } from './api';
+import { getApiOwnerId, getApiToken } from './api';
 
 export type DiscoveryEventType =
   | 'play_start'
@@ -10,6 +10,7 @@ export type DiscoveryEventType =
   | 'unlike';
 
 interface QueuedEvent {
+  ownerId: string | null;
   type: DiscoveryEventType;
   trackId: string;
   track: {
@@ -33,6 +34,14 @@ const FLUSH_DELAY_MS = 3000;
 const queue: QueuedEvent[] = [];
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let listenersBound = false;
+
+export function discardQueuedEvents(): void {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  queue.length = 0;
+}
 
 function ensureLifecycleListeners(): void {
   if (listenersBound || typeof window === 'undefined') return;
@@ -58,7 +67,13 @@ export function flushPlayEvents({ preferBeacon = false }: { preferBeacon?: boole
   }
   if (queue.length === 0 || typeof window === 'undefined') return;
 
-  const batch = queue.splice(0, 25);
+  const currentOwner = getApiOwnerId();
+  const batch = queue
+    .splice(0, 25)
+    .filter((ev) => ev.ownerId === currentOwner)
+    .map(({ ownerId: _ignored, ...rest }) => rest);
+  if (batch.length === 0) return;
+
   const body = JSON.stringify({ events: batch });
   const token = getApiToken();
 
@@ -96,8 +111,10 @@ export function trackPlayEvent(
   if (!track || !track.id) return;
   ensureLifecycleListeners();
 
+  const ownerId = getApiOwnerId();
   const durationSec = Math.max(0, Math.round(Number(track.duration) || 0));
   queue.push({
+    ownerId,
     type,
     trackId: track.id,
     track: {

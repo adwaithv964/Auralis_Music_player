@@ -7,7 +7,10 @@ import { LibraryPage } from '../../pages/LibraryPage';
 import { PlaylistPage } from '../../pages/PlaylistPage';
 import { SearchPage } from '../../pages/SearchPage';
 import { SettingsPage } from '../../pages/SettingsPage';
-import { api } from '../../services/api';
+import { useAuth } from '../../context/useAuth';
+import { migrateLegacyClientState } from '../../persistence/migrate';
+import { toOwnerKey } from '../../persistence/identitySession';
+import { api, getApiSessionEpoch } from '../../services/api';
 import { useLibraryStore, usePlaybackClockStore, usePlayerStore, useSettingsStore, useUiStore } from '../../stores';
 import { DEFAULT_ALBUM_PALETTE, extractAlbumPalette } from '../../utils/artwork';
 import { SoundSheet } from '../sound/SoundSheet';
@@ -25,6 +28,7 @@ import { TopBar } from './TopBar';
 const AdvancedSoundPage = lazy(() => import('../../pages/AdvancedSoundPage'));
 
 export function AppShell() {
+  const { currentUser } = useAuth();
   const route = useUiStore((s) => s.route);
   const syncFromHash = useUiStore((s) => s.syncFromHash);
   const navigate = useUiStore((s) => s.navigate);
@@ -88,20 +92,34 @@ export function AppShell() {
     };
   }, [syncFromHash, showToast]);
 
-  // Bootstrap MongoDB user library, playlists, preferences + load initial Malayalam/selected catalog
+  // Bootstrap user-scoped IndexedDB state, MongoDB library/playlists/preferences, and discovery shelves
   useEffect(() => {
+    const userId = currentUser?.id;
+    const ownerKey = toOwnerKey(userId ?? null);
+    if (!userId || !ownerKey) return;
+
     let active = true;
+    const startEpoch = getApiSessionEpoch();
+
     const init = async () => {
       try {
-        const [bootRes, plRes] = await Promise.allSettled([
+        const [localState, bootRes, plRes] = await Promise.allSettled([
+          migrateLegacyClientState(ownerKey),
           api.fetchBootstrap(),
           api.getPlaylists(),
         ]);
-        if (!active) return;
+        if (!active || getApiSessionEpoch() !== startEpoch) return;
+
+        const localVal = localState.status === 'fulfilled' ? localState.value : null;
+        if (localVal?.playback) {
+          usePlayerStore.getState().hydratePlayer(localVal.playback);
+        }
+
+        const mongoPrefs = bootRes.status === 'fulfilled' ? bootRes.value.preferences : undefined;
+        hydrateSettings(localVal?.settings ?? null, mongoPrefs);
 
         if (bootRes.status === 'fulfilled') {
           hydrateFromBootstrap(bootRes.value);
-          hydrateSettings(null, bootRes.value.preferences);
         }
         if (plRes.status === 'fulfilled' && Array.isArray(plRes.value.playlists)) {
           setPlaylists(plRes.value.playlists);
@@ -109,15 +127,15 @@ export function AppShell() {
       } catch {
         // non-fatal on offline / preview boot
       }
-      if (active) {
-        await loadHomeData(useSettingsStore.getState().language);
+      if (active && getApiSessionEpoch() === startEpoch) {
+        await loadHomeData(useSettingsStore.getState().language, '', { force: true });
       }
     };
     void init();
     return () => {
       active = false;
     };
-  }, [hydrateFromBootstrap, hydrateSettings, loadHomeData, setPlaylists]);
+  }, [currentUser?.id, hydrateFromBootstrap, hydrateSettings, loadHomeData, setPlaylists]);
 
   // Listen to OS theme preference when theme === 'system'
   useEffect(() => {
@@ -198,7 +216,9 @@ export function AppShell() {
 
       if (e.key === ' ') {
         e.preventDefault();
-        if (usePlayerStore.getState().status === 'playing') {
+        const player = usePlayerStore.getState();
+        if (!player.currentTrack) return;
+        if (player.status === 'playing') {
           auralisEngine.pause();
         } else {
           void auralisEngine.play();

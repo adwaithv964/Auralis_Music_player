@@ -10,6 +10,7 @@ process.on("unhandledRejection", (reason) => {
   console.error("[unhandledRejection]", msg);
 });
 
+const crypto = require('node:crypto');
 const express  = require("express");
 const mongoose = require("mongoose");
 const cors     = require("cors");
@@ -142,8 +143,13 @@ const DB_ROUTES = [
 ];
 
 app.use((req, res, next) => {
+  const isPrivateRoute = DB_ROUTES.some(r => req.path.startsWith(r));
+  if (isPrivateRoute) {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Vary', 'Authorization, Cookie');
+  }
   const isConnected = mongoose.connection.readyState === 1;
-  if (!isConnected && DB_ROUTES.some(r => req.path.startsWith(r))) {
+  if (!isConnected && isPrivateRoute) {
     const isLocal = process.env.NODE_ENV !== 'production';
     const msg = isLocal
       ? 'Database not connected. If running locally with MongoDB Atlas, whitelist your IP in Atlas Network Access, or ensure local MongoDB is running.'
@@ -858,10 +864,28 @@ async function fetchAudiusTrending(genre, limit, offset) {
 async function getUserByAuthId(authId) {
   let u = await User.findOne({ userId: authId });
   if (!u) {
-    const auth = await UserAuth.findById(authId).select('username');
-    u = await new User({ userId: authId, username: auth?.username || '' }).save();
+    const auth = await UserAuth.findById(authId).select('username').lean();
+    u = await User.findOneAndUpdate(
+      { userId: authId },
+      { $setOnInsert: { userId: authId, username: auth?.username || '' } },
+      { upsert: true, returnDocument: 'after', setDefaultsOnInsert: true },
+    );
   }
   return u;
+}
+
+async function withUserUpdate(authId, mutator) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const user = await getUserByAuthId(authId);
+    await mutator(user);
+    try {
+      await user.save();
+      return user;
+    } catch (err) {
+      if (err && err.name === 'VersionError' && attempt < 3) continue;
+      throw err;
+    }
+  }
 }
 
 function wrap(fn) {
@@ -1271,7 +1295,7 @@ app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
   let likedSongs = [];
   if (req.userId && mongoose.connection.readyState === 1) {
     try {
-      const user = await User.findById(req.userId).select("history likedSongs").lean();
+      const user = await User.findOne({ userId: req.userId }).select("history likedSongs").lean();
       if (user) {
         userHistory = Array.isArray(user.history)
           ? [...user.history].sort((a, b) => new Date(b.playedAt) - new Date(a.playedAt)).slice(0, 40)
@@ -1293,9 +1317,20 @@ app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
     likedSongs,
   });
 
-  const etag = `"shelves-${payload.language}-${payload.updatedAt}-${payload.shelves.map((s) => `${s.name}:${s.tracks.length}`).join(',')}"`;
+  const shelfDigest = crypto
+    .createHash("sha1")
+    .update(JSON.stringify({
+      uid: req.userId ? String(req.userId) : "anon",
+      lang: payload.language,
+      updatedAt: payload.updatedAt,
+      shelves: payload.shelves.map((s) => [s.name, s.tracks.map((t) => t.id)]),
+    }))
+    .digest("hex")
+    .slice(0, 16);
+  const etag = `"shelves-${req.userId ? String(req.userId) : "anon"}-${payload.language}-${shelfDigest}"`;
   res.setHeader("ETag", etag);
-  res.setHeader("Cache-Control", "private, max-age=60, stale-while-revalidate=840");
+  res.setHeader("Vary", "Authorization");
+  res.setHeader("Cache-Control", "private, no-cache");
   if (req.headers["if-none-match"] === etag) {
     return res.status(304).end();
   }
@@ -1435,10 +1470,15 @@ app.get("/api/trending", wrap(async (req, res) => {
 
 // "?"? Bootstrap "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
 app.get("/api/bootstrap", requireAuth, wrap(async (req, res) => {
-  const [user, tracks] = await Promise.all([
-    getUserByAuthId(req.userId),
-    Track.find({}).lean(),
-  ]);
+  const user = await getUserByAuthId(req.userId);
+  const ownedIds = Array.from(new Set([
+    ...(user.library?.savedTrackIds || []),
+    ...(user.library?.externalTrackIds || []),
+    ...(user.library?.importedTrackIds || []),
+  ])).filter(Boolean);
+  const tracks = ownedIds.length > 0
+    ? await Track.find({ id: { $in: ownedIds } }).lean()
+    : [];
   // Sort history newest-first, cap at 50 for the client
   const history = [...(user.history || [])]
     .sort((a, b) => new Date(b.playedAt) - new Date(a.playedAt))
@@ -1446,6 +1486,7 @@ app.get("/api/bootstrap", requireAuth, wrap(async (req, res) => {
   // Sort liked songs newest-first
   const likedSongs = [...(user.likedSongs || [])]
     .sort((a, b) => new Date(b.likedAt) - new Date(a.likedAt));
+  res.setHeader("Cache-Control", "private, no-store");
   res.json({
     tracks,
     library:     user.library,
@@ -1456,33 +1497,45 @@ app.get("/api/bootstrap", requireAuth, wrap(async (req, res) => {
   });
 }));
 
-app.get("/api/tracks", wrap(async (req, res) => {
+app.get("/api/tracks", optionalAuth, wrap(async (req, res) => {
+  if (!req.userId) return res.json({ tracks: [] });
+  const user = await getUserByAuthId(req.userId);
+  const ownedIds = Array.from(new Set([
+    ...(user.library?.savedTrackIds || []),
+    ...(user.library?.externalTrackIds || []),
+    ...(user.library?.importedTrackIds || []),
+  ])).filter(Boolean);
+  if (ownedIds.length === 0) return res.json({ tracks: [] });
   const q = (req.query.q || "").toLowerCase();
-  const filter = {};
+  const filter = { id: { $in: ownedIds } };
   if (q) filter.$or = [{ title: { $regex: q, $options: "i" } }, { artist: { $regex: q, $options: "i" } }];
   res.json({ tracks: await Track.find(filter).limit(200).lean() });
 }));
 
-app.post("/api/tracks", wrap(async (req, res) => {
+app.post("/api/tracks", requireAuth, wrap(async (req, res) => {
   const data  = { ...req.body, id: req.body.id || `api-${Date.now()}` };
   const track = await Track.findOneAndUpdate({ id: data.id }, data, { upsert: true, new: true });
+  const user = await getUserByAuthId(req.userId);
+  if (!user.library.savedTrackIds.includes(data.id)) user.library.savedTrackIds.push(data.id);
+  if (!user.library.externalTrackIds.includes(data.id)) user.library.externalTrackIds.push(data.id);
+  user.markModified("library");
+  await user.save();
   res.status(201).json({ track });
 }));
 
 // PATCH /api/preferences — merge partial updates (volume, language, shuffle, repeat, theme…)
 app.patch("/api/preferences", requireAuth, wrap(async (req, res) => {
-  const user = await getUserByAuthId(req.userId);
-  // Merge only known/safe keys
   const allowed = [
     "theme", "accent", "glass", "crossfade", "quality", "suggestions",
     "autoplay", "gapless", "normalize", "private", "reducedMotion",
     "compact", "volume", "language", "shuffle", "repeat",
   ];
-  for (const k of allowed) {
-    if (req.body[k] !== undefined) user.preferences[k] = req.body[k];
-  }
-  user.markModified("preferences");
-  await user.save();
+  const user = await withUserUpdate(req.userId, (u) => {
+    for (const k of allowed) {
+      if (req.body[k] !== undefined) u.preferences[k] = req.body[k];
+    }
+    u.markModified("preferences");
+  });
   res.json({ preferences: user.preferences });
 }));
 
@@ -1492,23 +1545,16 @@ app.post("/api/history", requireAuth, wrap(async (req, res) => {
           genre, language, sourceType } = req.body;
   if (!id) return res.status(400).json({ error: "id required" });
 
-  const user = await getUserByAuthId(req.userId);
-
-  // Deduplicate: remove previous entry for this track so newest is always on top
-  user.history = (user.history || []).filter(h => h.id !== id);
-
-  // Prepend new entry
-  user.history.unshift({
-    id, title, artist, album, artworkUrl,
-    duration, genre, language, sourceType,
-    playedAt: new Date(),
+  await withUserUpdate(req.userId, (u) => {
+    u.history = (u.history || []).filter(h => h.id !== id);
+    u.history.unshift({
+      id, title, artist, album, artworkUrl,
+      duration, genre, language, sourceType,
+      playedAt: new Date(),
+    });
+    if (u.history.length > 100) u.history = u.history.slice(0, 100);
+    u.markModified("history");
   });
-
-  // Keep last 100 entries
-  if (user.history.length > 100) user.history = user.history.slice(0, 100);
-
-  user.markModified("history");
-  await user.save();
   res.status(201).json({ ok: true });
 }));
 
@@ -1521,43 +1567,40 @@ app.get("/api/history", requireAuth, wrap(async (req, res) => {
 }));
 
 app.put("/api/favorites/:id", requireAuth, wrap(async (req, res) => {
-  const user    = await getUserByAuthId(req.userId);
   const trackId = req.params.id;
-  // --- ID list (fast isFav checks) ---
-  if (!user.favorites.includes(trackId)) user.favorites.push(trackId);
-  if (!user.library.savedTrackIds.includes(trackId)) user.library.savedTrackIds.push(trackId);
-  // --- Full snapshot (Liked Songs page display) ---
   const trackData = req.body?.track;
-  if (trackData && trackData.id) {
-    // Remove any stale entry for the same id first (idempotent)
-    user.likedSongs = (user.likedSongs || []).filter(s => s.id !== trackId);
-    user.likedSongs.unshift({
-      id:         trackData.id,
-      title:      trackData.title      || "",
-      artist:     trackData.artist     || "",
-      album:      trackData.album      || "",
-      artworkUrl: trackData.artworkUrl || "",
-      duration:   trackData.duration   || 0,
-      genre:      trackData.genre      || "",
-      sourceType: trackData.sourceType || "itunes",
-      likedAt:    new Date(),
-    });
-    user.markModified("likedSongs");
-  }
-  user.markModified("library");
-  await user.save();
+  const user = await withUserUpdate(req.userId, (u) => {
+    if (!u.favorites.includes(trackId)) u.favorites.push(trackId);
+    if (!u.library.savedTrackIds.includes(trackId)) u.library.savedTrackIds.push(trackId);
+    if (trackData && trackData.id) {
+      u.likedSongs = (u.likedSongs || []).filter(s => s.id !== trackId);
+      u.likedSongs.unshift({
+        id:         trackData.id,
+        title:      trackData.title      || "",
+        artist:     trackData.artist     || "",
+        album:      trackData.album      || "",
+        artworkUrl: trackData.artworkUrl || "",
+        duration:   trackData.duration   || 0,
+        genre:      trackData.genre      || "",
+        sourceType: trackData.sourceType || "itunes",
+        likedAt:    new Date(),
+      });
+      u.markModified("likedSongs");
+    }
+    u.markModified("library");
+  });
   res.json({ favorites: user.favorites, likedSongs: user.likedSongs || [] });
 }));
 
 app.delete("/api/favorites/:id", requireAuth, wrap(async (req, res) => {
-  const user    = await getUserByAuthId(req.userId);
   const trackId = req.params.id;
-  user.favorites             = user.favorites.filter(f => f !== trackId);
-  user.likedSongs            = (user.likedSongs || []).filter(s => s.id !== trackId);
-  user.library.savedTrackIds = user.library.savedTrackIds.filter(f => f !== trackId);
-  user.markModified("likedSongs");
-  user.markModified("library");
-  await user.save();
+  const user = await withUserUpdate(req.userId, (u) => {
+    u.favorites             = u.favorites.filter(f => f !== trackId);
+    u.likedSongs            = (u.likedSongs || []).filter(s => s.id !== trackId);
+    u.library.savedTrackIds = u.library.savedTrackIds.filter(f => f !== trackId);
+    u.markModified("likedSongs");
+    u.markModified("library");
+  });
   res.json({ favorites: user.favorites, likedSongs: user.likedSongs });
 }));
 
@@ -1565,15 +1608,15 @@ app.post("/api/library/tracks", requireAuth, wrap(async (req, res) => {
   const trackData = req.body.track || req.body;
   if (!trackData?.id) return res.status(400).json({ error: "id required" });
   await Track.findOneAndUpdate({ id: trackData.id }, trackData, { upsert: true });
-  const user = await getUserByAuthId(req.userId);
-  const add  = (arr, v) => { if (!arr.includes(v)) arr.push(v); };
-  add(user.favorites, trackData.id);
-  add(user.library.savedTrackIds, trackData.id);
-  add(user.library.externalTrackIds, trackData.id);
-  user.library.recentlyAdded.unshift({ id: trackData.id, at: Date.now() });
-  if (user.library.recentlyAdded.length > 40) user.library.recentlyAdded.length = 40;
-  user.markModified("library");
-  await user.save();
+  const user = await withUserUpdate(req.userId, (u) => {
+    const add = (arr, v) => { if (!arr.includes(v)) arr.push(v); };
+    add(u.favorites, trackData.id);
+    add(u.library.savedTrackIds, trackData.id);
+    add(u.library.externalTrackIds, trackData.id);
+    u.library.recentlyAdded.unshift({ id: trackData.id, at: Date.now() });
+    if (u.library.recentlyAdded.length > 40) u.library.recentlyAdded.length = 40;
+    u.markModified("library");
+  });
   res.status(201).json({ track: trackData, favorites: user.favorites });
 }));
 
@@ -1581,22 +1624,22 @@ app.post("/api/library/tracks", requireAuth, wrap(async (req, res) => {
 app.post("/api/excluded", requireAuth, wrap(async (req, res) => {
   const { id } = req.body;
   if (!id) return res.status(400).json({ error: "id required" });
-  const user = await getUserByAuthId(req.userId);
-  if (!user.library.excludedTrackIds) user.library.excludedTrackIds = [];
-  if (!user.library.excludedTrackIds.includes(id)) {
-    user.library.excludedTrackIds.push(id);
-    user.markModified("library");
-    await user.save();
-  }
+  const user = await withUserUpdate(req.userId, (u) => {
+    if (!u.library.excludedTrackIds) u.library.excludedTrackIds = [];
+    if (!u.library.excludedTrackIds.includes(id)) {
+      u.library.excludedTrackIds.push(id);
+      u.markModified("library");
+    }
+  });
   res.json({ excluded: user.library.excludedTrackIds });
 }));
 
 app.delete("/api/excluded/:id", requireAuth, wrap(async (req, res) => {
-  const user = await getUserByAuthId(req.userId);
-  user.library.excludedTrackIds = (user.library.excludedTrackIds || [])
-    .filter(x => x !== req.params.id);
-  user.markModified("library");
-  await user.save();
+  const user = await withUserUpdate(req.userId, (u) => {
+    u.library.excludedTrackIds = (u.library.excludedTrackIds || [])
+      .filter(x => x !== req.params.id);
+    u.markModified("library");
+  });
   res.json({ excluded: user.library.excludedTrackIds });
 }));
 

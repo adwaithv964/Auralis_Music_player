@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { PlaylistDetails, Track } from '../providers/schemas';
 
 export interface LibraryState {
+  activeOwnerId: string | null;
   favorites: string[];
   likedSongs: Track[];
   playlists: PlaylistDetails[];
@@ -21,10 +22,11 @@ export interface LibraryState {
   setPlaylists: (playlists: PlaylistDetails[]) => void;
   pushHistory: (track: Track) => void;
   addExcluded: (id: string) => void;
-  resetLibrary: () => void;
+  resetLibrary: (nextOwnerId?: string | null) => void;
 }
 
-export const useLibraryStore = create<LibraryState>((set) => ({
+export const useLibraryStore = create<LibraryState>((set, get) => ({
+  activeOwnerId: 'anon',
   favorites: [],
   likedSongs: [],
   playlists: [],
@@ -33,14 +35,14 @@ export const useLibraryStore = create<LibraryState>((set) => ({
   excludedIds: [],
 
   hydrateFromBootstrap: (data) =>
-    set((state) => ({
-      localTracks: data.tracks ?? state.localTracks,
-      favorites: data.favorites ?? state.favorites,
-      likedSongs: data.likedSongs ?? state.likedSongs,
-      playHistory: data.history ?? state.playHistory,
-      playlists: data.playlists ?? state.playlists,
-      excludedIds: data.excludedIds ?? state.excludedIds,
-    })),
+    set({
+      localTracks: data.tracks ?? [],
+      favorites: data.favorites ?? [],
+      likedSongs: data.likedSongs ?? [],
+      playHistory: data.history ?? [],
+      playlists: data.playlists ?? [],
+      excludedIds: data.excludedIds ?? [],
+    }),
 
   setFavorites: (favorites) => set({ favorites }),
 
@@ -48,20 +50,23 @@ export const useLibraryStore = create<LibraryState>((set) => ({
 
   setPlaylists: (playlists) => set({ playlists }),
 
-  pushHistory: (track) =>
+  pushHistory: (track) => {
+    if (!get().activeOwnerId) return;
     set((state) => {
       const entry: Track = { ...track, playedAt: new Date().toISOString() };
       const filtered = state.playHistory.filter((h) => h.id !== track.id);
       return { playHistory: [entry, ...filtered].slice(0, 50) };
-    }),
+    });
+  },
 
   addExcluded: (id) =>
     set((state) => ({
       excludedIds: state.excludedIds.includes(id) ? state.excludedIds : [...state.excludedIds, id],
     })),
 
-  resetLibrary: () =>
+  resetLibrary: (nextOwnerId = null) =>
     set({
+      activeOwnerId: nextOwnerId,
       favorites: [],
       likedSongs: [],
       playlists: [],

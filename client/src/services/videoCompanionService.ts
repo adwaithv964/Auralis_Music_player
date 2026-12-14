@@ -1,5 +1,5 @@
 import type { Track } from '../providers/schemas';
-import { getApiToken } from './api';
+import { getApiOwnerId, getApiToken } from './api';
 
 export interface VideoMatchInfo {
   found: boolean;
@@ -29,7 +29,7 @@ export interface VideoMatchInfo {
   message?: string;
 }
 
-const LOCAL_CACHE_KEY = 'auralis:video_cache_v3';
+const LOCAL_CACHE_PREFIX = 'auralis:video_cache_v3';
 const MATCH_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const NO_MATCH_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -39,9 +39,14 @@ interface CachedRecord {
   data: VideoMatchInfo;
 }
 
+function getScopedCacheKey(): string {
+  const owner = getApiOwnerId();
+  return owner ? `${LOCAL_CACHE_PREFIX}:user:${owner}` : `${LOCAL_CACHE_PREFIX}:anon`;
+}
+
 function getLocalCache(): Record<string, CachedRecord> {
   try {
-    const raw = localStorage.getItem(LOCAL_CACHE_KEY);
+    const raw = localStorage.getItem(getScopedCacheKey());
     return raw ? (JSON.parse(raw) as Record<string, CachedRecord>) : {};
   } catch {
     return {};
@@ -50,7 +55,7 @@ function getLocalCache(): Record<string, CachedRecord> {
 
 function setLocalCache(cache: Record<string, CachedRecord>): void {
   try {
-    localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(cache));
+    localStorage.setItem(getScopedCacheKey(), JSON.stringify(cache));
   } catch {
     // ignore storage quota limits
   }

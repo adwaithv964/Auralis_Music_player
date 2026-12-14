@@ -67,14 +67,15 @@ function safeParseJson<T>(raw: string | null): T | null {
 
 /**
  * Non-destructive additive migration from legacy localStorage keys to IndexedDB.
- * Existing localStorage keys are preserved so rollback to an older build stays safe.
+ * Only runs legacy unscoped localStorage migration for anonymous/E2E ('anon') mode;
+ * authenticated accounts ('user:<id>') load strictly from their own identity-scoped stores.
  */
-export async function migrateLegacyClientState(): Promise<{
+export async function migrateLegacyClientState(ownerKey = 'anon'): Promise<{
   settings: MigratedLegacySettings | null;
   playback: PlaybackSnapshot | null;
 }> {
-  let settings = await loadSettingsFromDb<MigratedLegacySettings>();
-  if (!settings && typeof localStorage !== 'undefined') {
+  let settings = await loadSettingsFromDb<MigratedLegacySettings>(ownerKey);
+  if (!settings && ownerKey === 'anon' && typeof localStorage !== 'undefined') {
     const v2 = safeParseJson<MigratedLegacySettings>(localStorage.getItem(LEGACY_KEYS.SETTINGS_V2));
     if (v2) {
       settings = v2;
@@ -106,12 +107,12 @@ export async function migrateLegacyClientState(): Promise<{
       }
     }
     if (settings) {
-      await saveSettingsToDb(settings);
+      await saveSettingsToDb(settings, ownerKey);
     }
   }
 
-  let playback = await loadPlaybackSnapshot();
-  if (!playback && typeof localStorage !== 'undefined') {
+  let playback = await loadPlaybackSnapshot(ownerKey);
+  if (!playback && ownerKey === 'anon' && typeof localStorage !== 'undefined') {
     const rawTrack = safeParseJson<Record<string, unknown>>(localStorage.getItem(LEGACY_KEYS.LAST_TRACK));
     if (rawTrack && typeof rawTrack.id === 'string' && rawTrack.id.length > 0) {
       const posRaw = Number(localStorage.getItem(LEGACY_KEYS.LAST_POS) ?? '0');
@@ -144,7 +145,7 @@ export async function migrateLegacyClientState(): Promise<{
         quality: '320',
         updatedAt: Date.now(),
       };
-      await savePlaybackSnapshot(playback);
+      await savePlaybackSnapshot(playback, ownerKey);
     }
   }
 

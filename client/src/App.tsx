@@ -48,8 +48,8 @@ function LoadingSpinner() {
 function AuthGate() {
   const { currentUser, accessToken, authLoading, refreshToken, logout } = useAuth();
 
-  // Synchronously wire token before child bootstrap effects run
-  setApiToken(accessToken, refreshToken, logout);
+  // Synchronously wire token & identity before child bootstrap effects run
+  setApiToken(accessToken, refreshToken, logout, currentUser?.id ?? null);
 
   if (authLoading) {
     return <LoadingSpinner />;
@@ -61,7 +61,7 @@ function AuthGate() {
 
   return (
     <Suspense fallback={<LoadingSpinner />}>
-      <AppShell />
+      <AppShell key={currentUser.id} />
     </Suspense>
   );
 }
@@ -76,14 +76,16 @@ export default function App() {
   const reloadFnRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
-    void migrateLegacyClientState().then(({ settings, playback }) => {
-      if (settings) {
-        useSettingsStore.getState().hydrateSettings(settings);
-      }
-      if (playback) {
-        usePlayerStore.getState().hydratePlayer(playback);
-      }
-    });
+    if (isEngineTest) {
+      void migrateLegacyClientState('anon').then(({ settings, playback }) => {
+        if (settings) {
+          useSettingsStore.getState().hydrateSettings(settings);
+        }
+        if (playback) {
+          usePlayerStore.getState().hydratePlayer(playback);
+        }
+      });
+    }
 
     const disposeUpdate = initAppUpdate({
       saveState: async () => {
@@ -96,7 +98,7 @@ export default function App() {
     });
 
     return disposeUpdate;
-  }, []);
+  }, [isEngineTest]);
 
   return (
     <AuthProvider>

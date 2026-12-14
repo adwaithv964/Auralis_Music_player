@@ -142,6 +142,7 @@ export function PlayerBar() {
           <button
             type="button"
             className={styles.iconBtn}
+            disabled={!currentTrack}
             onClick={() => void auralisEngine.prev()}
             aria-label="Previous track"
           >
@@ -150,7 +151,15 @@ export function PlayerBar() {
           <button
             type="button"
             className={styles.playBtn}
-            onClick={() => (isPlaying ? auralisEngine.pause() : void auralisEngine.play())}
+            disabled={!currentTrack}
+            onClick={() => {
+              if (!currentTrack) return;
+              if (isPlaying) {
+                auralisEngine.pause();
+              } else {
+                void auralisEngine.play();
+              }
+            }}
             aria-label={isPlaying ? 'Pause' : 'Play'}
           >
             {isPlaying ? <PauseIcon size={19} /> : <PlayIcon size={19} />}
@@ -158,6 +167,7 @@ export function PlayerBar() {
           <button
             type="button"
             className={styles.iconBtn}
+            disabled={!currentTrack}
             onClick={() => void auralisEngine.next()}
             aria-label="Next track"
           >

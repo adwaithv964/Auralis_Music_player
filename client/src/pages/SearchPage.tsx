@@ -4,7 +4,9 @@ import { CloseIcon, PlayIcon, SearchIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackRow } from '../components/ui/TrackRow';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
+import { useAuth } from '../context/useAuth';
 import { createDebouncedAggregatedSearch, JioSaavnProvider, musicProvider } from '../providers/jiosaavn';
+import { getApiSessionEpoch } from '../services/api';
 import type {
   AggregatedSearchResult,
   SearchAlbum,
@@ -23,7 +25,7 @@ import styles from './Pages.module.css';
 
 type SearchTab = 'all' | 'songs' | 'artists' | 'albums' | 'playlists';
 
-const RECENT_SEARCHES_KEY = 'auralis:recent_searches_v1';
+const RECENT_SEARCHES_PREFIX = 'auralis:recent_searches_v1';
 const MAX_RECENT_SEARCHES = 10;
 
 const BROWSE_TILES = [
@@ -47,9 +49,15 @@ const FILTER_CHIPS: { id: SearchTab; label: string }[] = [
   { id: 'playlists', label: 'Playlists' },
 ];
 
-function readRecentSearches(): string[] {
+function recentSearchesKey(userId: string | null | undefined): string | null {
+  return userId ? `${RECENT_SEARCHES_PREFIX}:user:${userId}` : null;
+}
+
+function readRecentSearches(userId: string | null | undefined): string[] {
   try {
-    const raw = localStorage.getItem(RECENT_SEARCHES_KEY);
+    const key = recentSearchesKey(userId);
+    if (!key) return [];
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string').slice(0, MAX_RECENT_SEARCHES) : [];
@@ -58,9 +66,11 @@ function readRecentSearches(): string[] {
   }
 }
 
-function saveRecentSearches(items: string[]): void {
+function saveRecentSearches(userId: string | null | undefined, items: string[]): void {
   try {
-    localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)));
+    const key = recentSearchesKey(userId);
+    if (!key) return;
+    localStorage.setItem(key, JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES)));
   } catch {
     // ignore storage errors
   }
@@ -137,6 +147,8 @@ function VirtualEntityList({ items, label }: { items: VirtualEntityRow[]; label:
 }
 
 export function SearchPage() {
+  const { currentUser } = useAuth();
+  const userId = currentUser?.id ?? null;
   const inputRef = useRef<HTMLInputElement>(null);
   const debouncerRef = useRef<ReturnType<typeof createDebouncedAggregatedSearch> | null>(null);
 
@@ -155,7 +167,7 @@ export function SearchPage() {
   const [anyLanguage, setAnyLanguage] = useState(false);
   const [activeTab, setActiveTab] = useState<SearchTab>('all');
   const [activeTile, setActiveTile] = useState<{ id: string; label: string } | null>(null);
-  const [recentSearches, setRecentSearches] = useState<string[]>(() => readRecentSearches());
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => readRecentSearches(userId));
   const [highlightedIdx, setHighlightedIdx] = useState(-1);
 
   const [searchState, setSearchState] = useState<{
@@ -206,10 +218,12 @@ export function SearchPage() {
     }
 
     const currentKey = reqKey;
+    const startEpoch = getApiSessionEpoch();
     if (trimmed) {
       debouncerRef.current
         ?.run(trimmed, { language: effectiveLang, limit: 40 })
         .then((res) => {
+          if (getApiSessionEpoch() !== startEpoch) return;
           setSearchState({ reqKey: currentKey, data: res, error: null });
           setHighlightedIdx(-1);
           if (res.songs.length + res.artists.length + res.albums.length > 0 && trimmed.length >= 2) {
@@ -218,12 +232,13 @@ export function SearchPage() {
                 0,
                 MAX_RECENT_SEARCHES,
               );
-              saveRecentSearches(next);
+              saveRecentSearches(userId, next);
               return next;
             });
           }
         })
         .catch((err) => {
+          if (getApiSessionEpoch() !== startEpoch) return;
           if ((err as Error)?.name !== 'AbortError') {
             setSearchState({ reqKey: currentKey, data: null, error: 'Could not reach search service.' });
           }
@@ -232,16 +247,18 @@ export function SearchPage() {
       debouncerRef.current
         ?.run('', { language: effectiveLang, tile: activeTile.id, limit: 40 })
         .then((res) => {
+          if (getApiSessionEpoch() !== startEpoch) return;
           setSearchState({ reqKey: currentKey, data: res, error: null });
           setHighlightedIdx(-1);
         })
         .catch((err) => {
+          if (getApiSessionEpoch() !== startEpoch) return;
           if ((err as Error)?.name !== 'AbortError') {
             setSearchState({ reqKey: currentKey, data: null, error: 'Could not load browse results.' });
           }
         });
     }
-  }, [reqKey, trimmed, effectiveLang, activeTile]);
+  }, [reqKey, trimmed, effectiveLang, activeTile, userId]);
 
   const songs: Track[] = useMemo(() => result?.songs ?? [], [result]);
   const artists: SearchArtist[] = useMemo(() => result?.artists ?? [], [result]);
@@ -372,7 +389,7 @@ export function SearchPage() {
                   className={styles.shelfShowAll}
                   onClick={() => {
                     setRecentSearches([]);
-                    saveRecentSearches([]);
+                    saveRecentSearches(userId, []);
                   }}
                 >
                   Clear all
@@ -398,7 +415,7 @@ export function SearchPage() {
                       onClick={() => {
                         const next = recentSearches.filter((x) => x !== item);
                         setRecentSearches(next);
-                        saveRecentSearches(next);
+                        saveRecentSearches(userId, next);
                       }}
                     >
                       <CloseIcon size={13} />

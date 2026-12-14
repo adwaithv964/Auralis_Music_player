@@ -1,4 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { auralisEngine } from '../engine/AudioEngine';
+import {
+  AUTH_SYNC_CHANNEL,
+  publishSessionOwner,
+  resetClientStoresForIdentity,
+  SESSION_OWNER_LS_KEY,
+} from '../persistence/identitySession';
+import { setApiToken } from '../services/api';
+import { flushPlayEvents } from '../services/events';
 import { AuthContext, type AuthUser } from './authContextDef';
 
 const LS_KEYS = [
@@ -6,7 +15,16 @@ const LS_KEYS = [
   'auralis:lastPosition',
   'auralis:streamCache',
   'auralis:hasSession',
+  SESSION_OWNER_LS_KEY,
 ];
+
+function isEngineTestMode(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    (new URLSearchParams(window.location.search).get('e2e') === '1' ||
+      window.location.hash === '#engine-test')
+  );
+}
 
 function clearLocalStorage(): void {
   LS_KEYS.forEach((k) => {
@@ -28,12 +46,103 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refreshAttempted = useRef(false);
   const refreshPromiseRef = useRef<Promise<string> | null>(null);
+  const authSeqRef = useRef(0);
+  const currentUserRef = useRef<AuthUser | null>(null);
+  const pendingRemoteOwnerRef = useRef<string | null | undefined>(undefined);
 
   useEffect(() => {
-    if (!hasSessionHint || refreshAttempted.current) {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const logout = useCallback(async () => {
+    authSeqRef.current += 1;
+    pendingRemoteOwnerRef.current = undefined;
+    // Flush final analytics for the outgoing user BEFORE clearing the bearer token
+    flushPlayEvents({ preferBeacon: false });
+    if (auralisEngine.isPlaying()) {
+      auralisEngine.pause();
+      await new Promise((r) => setTimeout(r, 35));
+    }
+
+    try {
+      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
+    } catch {
+      // best effort
+    }
+
+    clearLocalStorage();
+    publishSessionOwner(null);
+    setApiToken(null, null, null, null);
+    resetClientStoresForIdentity(null, { resetRoute: true });
+    currentUserRef.current = null;
+    setAccessToken(null);
+    setCurrentUser(null);
+  }, []);
+
+  const refreshToken = useCallback(async () => {
+    if (refreshPromiseRef.current) return refreshPromiseRef.current;
+
+    const seqAtStart = authSeqRef.current;
+    const doRefresh = async (): Promise<string> => {
+      try {
+        const ctrl = new AbortController();
+        const tid = setTimeout(() => ctrl.abort(), 12000);
+        const res = await fetch('/api/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          signal: ctrl.signal,
+        });
+        clearTimeout(tid);
+        if (!res.ok) {
+          if (authSeqRef.current === seqAtStart) {
+            clearLocalStorage();
+            publishSessionOwner(null);
+            setApiToken(null, null, null, null);
+            resetClientStoresForIdentity(null, { resetRoute: true });
+            currentUserRef.current = null;
+            setAccessToken(null);
+            setCurrentUser(null);
+          }
+          throw new Error('Session expired — please log in again');
+        }
+        const data = (await res.json()) as { accessToken: string; user: AuthUser };
+        if (authSeqRef.current !== seqAtStart) {
+          throw new Error('Auth state superseded');
+        }
+        const prevId = currentUserRef.current?.id ?? null;
+        if (prevId !== data.user.id) {
+          resetClientStoresForIdentity(data.user.id, { resetRoute: prevId !== null });
+        }
+        localStorage.setItem('auralis:hasSession', '1');
+        localStorage.setItem(SESSION_OWNER_LS_KEY, data.user.id);
+        setApiToken(data.accessToken, refreshToken, logout, data.user.id);
+        pendingRemoteOwnerRef.current = undefined;
+        currentUserRef.current = data.user;
+        setAccessToken(data.accessToken);
+        setCurrentUser(data.user);
+        return data.accessToken;
+      } finally {
+        refreshPromiseRef.current = null;
+      }
+    };
+
+    refreshPromiseRef.current = doRefresh();
+    return refreshPromiseRef.current;
+  }, [logout]);
+
+  useEffect(() => {
+    if (!hasSessionHint) {
+      if (!isEngineTestMode()) {
+        setApiToken(null, refreshToken, logout, null);
+        resetClientStoresForIdentity(null, { pauseAudio: false });
+      }
+      return;
+    }
+    if (refreshAttempted.current) {
       return;
     }
     refreshAttempted.current = true;
+    const seqAtStart = authSeqRef.current;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
@@ -46,17 +155,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       .then(async (res) => {
         if (!res.ok) {
           const isAuthRejection = res.status === 401 || res.status === 403;
-          if (isAuthRejection) localStorage.removeItem('auralis:hasSession');
+          if (isAuthRejection) clearLocalStorage();
           throw new Error(isAuthRejection ? 'Session expired' : `Server responded ${res.status}`);
         }
         return res.json() as Promise<{ accessToken: string; user: AuthUser }>;
       })
       .then((data) => {
+        if (authSeqRef.current !== seqAtStart) return;
         localStorage.setItem('auralis:hasSession', '1');
+        localStorage.setItem(SESSION_OWNER_LS_KEY, data.user.id);
+        setApiToken(data.accessToken, refreshToken, logout, data.user.id);
+        resetClientStoresForIdentity(data.user.id, { pauseAudio: false, resetRoute: false });
+        currentUserRef.current = data.user;
         setAccessToken(data.accessToken);
         setCurrentUser(data.user);
       })
       .catch(() => {
+        if (authSeqRef.current !== seqAtStart) return;
+        setApiToken(null, refreshToken, logout, null);
+        resetClientStoresForIdentity(null, { pauseAudio: false });
+        currentUserRef.current = null;
         setCurrentUser(null);
         setAccessToken(null);
       })
@@ -64,110 +182,133 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         clearTimeout(timer);
         setAuthLoading(false);
       });
-  }, [hasSessionHint]);
+  }, [hasSessionHint, logout, refreshToken]);
 
   // If app started offline with a session hint, automatically refresh when connection returns
   useEffect(() => {
     const onOnline = () => {
       if (currentUser || localStorage.getItem('auralis:hasSession') !== '1') return;
-      fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' })
-        .then(async (res) => {
-          if (!res.ok) return null;
-          return res.json() as Promise<{ accessToken: string; user: AuthUser }>;
-        })
-        .then((data) => {
-          if (data?.accessToken && data?.user) {
-            setAccessToken(data.accessToken);
-            setCurrentUser(data.user);
-          }
-        })
-        .catch(() => {
-          // stay offline-safe until next attempt
-        });
+      void refreshToken().catch(() => {
+        // stay offline-safe until next attempt
+      });
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
-  }, [currentUser]);
+  }, [currentUser, refreshToken]);
 
-  const register = useCallback(async (username: string, email: string, password: string) => {
-    const res = await fetch('/api/auth/register', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username, email, password }),
-    });
-    const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
-    if (!res.ok || !data.user || !data.accessToken) {
-      throw new Error(data.error || 'Registration failed');
-    }
-    localStorage.setItem('auralis:hasSession', '1');
-    setAccessToken(data.accessToken);
-    setCurrentUser(data.user);
-    return data.user;
-  }, []);
+  // Cross-tab auth synchronization: if another tab signs out or switches account,
+  // immediately drop the previous user's stores so two tabs never mix identities.
+  useEffect(() => {
+    if (isEngineTestMode()) return;
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
-    if (!res.ok || !data.user || !data.accessToken) {
-      throw new Error(data.error || 'Login failed');
-    }
-    localStorage.setItem('auralis:hasSession', '1');
-    setAccessToken(data.accessToken);
-    setCurrentUser(data.user);
-    return data.user;
-  }, []);
+    const handleRemoteOwnerChange = (nextOwnerId: string | null) => {
+      const curId = currentUserRef.current?.id ?? null;
+      if (nextOwnerId === curId || nextOwnerId === pendingRemoteOwnerRef.current) return;
 
-  const logout = useCallback(async () => {
-    try {
-      await fetch('/api/auth/logout', { method: 'POST', credentials: 'include' });
-    } catch {
-      // best effort
-    }
-    localStorage.removeItem('auralis:hasSession');
-    clearLocalStorage();
-    setAccessToken(null);
-    setCurrentUser(null);
-  }, []);
-
-  const refreshToken = useCallback(async () => {
-    if (refreshPromiseRef.current) return refreshPromiseRef.current;
-
-    const doRefresh = async (): Promise<string> => {
-      try {
-        const ctrl = new AbortController();
-        const tid = setTimeout(() => ctrl.abort(), 12000);
-        const res = await fetch('/api/auth/refresh', {
-          method: 'POST',
-          credentials: 'include',
-          signal: ctrl.signal,
+      pendingRemoteOwnerRef.current = nextOwnerId;
+      authSeqRef.current += 1;
+      if (!nextOwnerId) {
+        setApiToken(null, refreshToken, logout, null);
+        resetClientStoresForIdentity(null, { resetRoute: true });
+        currentUserRef.current = null;
+        setAccessToken(null);
+        setCurrentUser(null);
+      } else {
+        setApiToken(null, refreshToken, logout, null);
+        resetClientStoresForIdentity(null, { resetRoute: curId !== null });
+        currentUserRef.current = null;
+        setAccessToken(null);
+        setCurrentUser(null);
+        void refreshToken().catch(() => {
+          pendingRemoteOwnerRef.current = undefined;
         });
-        clearTimeout(tid);
-        if (!res.ok) {
-          localStorage.removeItem('auralis:hasSession');
-          clearLocalStorage();
-          setAccessToken(null);
-          setCurrentUser(null);
-          throw new Error('Session expired — please log in again');
-        }
-        const data = (await res.json()) as { accessToken: string; user: AuthUser };
-        localStorage.setItem('auralis:hasSession', '1');
-        setAccessToken(data.accessToken);
-        setCurrentUser(data.user);
-        return data.accessToken;
-      } finally {
-        refreshPromiseRef.current = null;
       }
     };
 
-    refreshPromiseRef.current = doRefresh();
-    return refreshPromiseRef.current;
-  }, []);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SESSION_OWNER_LS_KEY) {
+        handleRemoteOwnerChange(e.newValue);
+      } else if (e.key === 'auralis:hasSession' && e.newValue !== '1') {
+        handleRemoteOwnerChange(null);
+      }
+    };
+
+    window.addEventListener('storage', onStorage);
+    let bc: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+        bc.onmessage = (ev: MessageEvent<{ type?: string; userId?: string | null }>) => {
+          if (ev.data?.type === 'session_owner') {
+            handleRemoteOwnerChange(ev.data.userId ?? null);
+          }
+        };
+      }
+    } catch {
+      bc = null;
+    }
+
+    return () => {
+      window.removeEventListener('storage', onStorage);
+      bc?.close();
+    };
+  }, [logout, refreshToken]);
+
+  const register = useCallback(
+    async (username: string, email: string, password: string) => {
+      const seq = ++authSeqRef.current;
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, email, password }),
+      });
+      const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
+      if (!res.ok || !data.user || !data.accessToken) {
+        throw new Error(data.error || 'Registration failed');
+      }
+      if (authSeqRef.current !== seq) return data.user;
+      const prevId = currentUserRef.current?.id ?? null;
+      localStorage.setItem('auralis:hasSession', '1');
+      setApiToken(data.accessToken, refreshToken, logout, data.user.id);
+      resetClientStoresForIdentity(data.user.id, { resetRoute: prevId !== null && prevId !== data.user.id });
+      publishSessionOwner(data.user.id);
+      pendingRemoteOwnerRef.current = undefined;
+      currentUserRef.current = data.user;
+      setAccessToken(data.accessToken);
+      setCurrentUser(data.user);
+      return data.user;
+    },
+    [logout, refreshToken],
+  );
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const seq = ++authSeqRef.current;
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
+      if (!res.ok || !data.user || !data.accessToken) {
+        throw new Error(data.error || 'Login failed');
+      }
+      if (authSeqRef.current !== seq) return data.user;
+      const prevId = currentUserRef.current?.id ?? null;
+      localStorage.setItem('auralis:hasSession', '1');
+      setApiToken(data.accessToken, refreshToken, logout, data.user.id);
+      resetClientStoresForIdentity(data.user.id, { resetRoute: prevId !== null && prevId !== data.user.id });
+      publishSessionOwner(data.user.id);
+      pendingRemoteOwnerRef.current = undefined;
+      currentUserRef.current = data.user;
+      setAccessToken(data.accessToken);
+      setCurrentUser(data.user);
+      return data.user;
+    },
+    [logout, refreshToken],
+  );
 
   return (
     <AuthContext.Provider

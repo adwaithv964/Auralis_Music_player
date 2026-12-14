@@ -139,33 +139,44 @@ function trimStoreByIndex(storeName: string, indexName: string, maxEntries: numb
   );
 }
 
-export async function savePlaybackSnapshot(snapshot: PlaybackSnapshot): Promise<void> {
+function playbackKey(ownerKey = 'anon'): string {
+  return !ownerKey || ownerKey === 'anon' ? 'state' : `state:${ownerKey}`;
+}
+
+function settingsKey(ownerKey = 'anon'): string {
+  return !ownerKey || ownerKey === 'anon' ? 'prefs' : `prefs:${ownerKey}`;
+}
+
+export async function savePlaybackSnapshot(
+  snapshot: PlaybackSnapshot,
+  ownerKey = 'anon',
+): Promise<void> {
   try {
-    await idbPut(STORES.PLAYBACK, snapshot, 'state');
+    await idbPut(STORES.PLAYBACK, snapshot, playbackKey(ownerKey));
   } catch {
     // Non-fatal in private browsing / unsupported environments
   }
 }
 
-export async function loadPlaybackSnapshot(): Promise<PlaybackSnapshot | null> {
+export async function loadPlaybackSnapshot(ownerKey = 'anon'): Promise<PlaybackSnapshot | null> {
   try {
-    return await idbGet<PlaybackSnapshot>(STORES.PLAYBACK, 'state');
+    return await idbGet<PlaybackSnapshot>(STORES.PLAYBACK, playbackKey(ownerKey));
   } catch {
     return null;
   }
 }
 
-export async function saveSettingsToDb<T>(settings: T): Promise<void> {
+export async function saveSettingsToDb<T>(settings: T, ownerKey = 'anon'): Promise<void> {
   try {
-    await idbPut(STORES.SETTINGS, settings, 'prefs');
+    await idbPut(STORES.SETTINGS, settings, settingsKey(ownerKey));
   } catch {
     // Non-fatal
   }
 }
 
-export async function loadSettingsFromDb<T>(): Promise<T | null> {
+export async function loadSettingsFromDb<T>(ownerKey = 'anon'): Promise<T | null> {
   try {
-    return await idbGet<T>(STORES.SETTINGS, 'prefs');
+    return await idbGet<T>(STORES.SETTINGS, settingsKey(ownerKey));
   } catch {
     return null;
   }
