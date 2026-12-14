@@ -1,41 +1,92 @@
 # Release Steps — Auralis (`https://auralis-music-player.vercel.app`)
 
-## Pre-flight
-- [x] All tests pass (`cd client && node src/engine/limiter.test.mjs && npm test && npm run typecheck && npm run lint && npm run build` — verified `2026-12-14`: 4/4 limiter, 15/15 Vitest, 0 TS errors, 0 ESLint warnings, VitePWA build `143.84 KB` initial JS gzip)
-- [x] Soak & hardening within budgets ([docs/HARDEN.md](file:///c:/Projects/Music_Player/docs/HARDEN.md)): 100-track full UI CDP soak `6.11 MB` heap (`+0.19 MB` track 20→100), `0` playback long tasks, Slow 4G/3G/Save-Data quality step-down `< 2 s`, expired URL mid-song resume, offline SW shell banner, two-build PWA reload + state restore, Lighthouse `100/100/100`
-- [x] Database/auth changes are additive only (`git diff origin/main..rebuild -- server/ api/ package.json` shows **0 changes**; all Mongo schemas and `/api/*` routes remain untouched)
-- [x] Old clients (cached `localStorage` `auralis:dsp_settings` / `eq_settings` / `lastTrack` / `lastPosition` and Mongo `Liked Songs` / playlists `True Bass`, `Fav`, `English Songs`) load and migrate cleanly via [migrate.ts](file:///c:/Projects/Music_Player/client/src/persistence/migrate.ts)
-- [x] Build stamp (`__APP_VERSION__` = `<sha> <YYYY-MM-DD>`) displays in **Settings → About**
-- [x] [vercel.json](file:///c:/Projects/Music_Player/vercel.json) sets `Cache-Control: no-cache, no-store, must-revalidate` for `/index.html`, `/sw.js`, `/registerSW.js`, `/manifest.webmanifest`, and `public, max-age=31536000, immutable` for `/assets/(.*)`
+## 1. Pre-Flight Checklist (Verified on `rebuild`)
+- [x] **Static & Unit Checks (`client/`):** `npm run typecheck` (`0` errors), `npm run lint` (`0` errors, `0` warnings), `npm test` (`7` test files, `22/22` passed including `SyncController.test.ts` 3-min simulation), `npm run build` initial JS gzip **`152.77 KB`** (`<= 180 KB` budget; lazy `MusicVideoTab` `5.47 KB`, `AdvancedSoundPage` `4.03 KB`).
+- [x] **Server Verification Suites:**
+  - `node server/search/search.test.mjs` (`7/7` passed) + 12-query live matrix (`0` duplicates, `0` strict language leaks, `1–3 ms` cached latency)
+  - `node server/discovery/verify.mjs` (`5/5` languages `malayalam`, `tamil`, `hindi`, `english`, `all` passed; `148/148` artwork URLs HTTP `200`; `Asalayavale` → *Khalifa*, `Minnalvala` → *Narivetta*, `Kaattuchembakam` → *Pallichattambi*; `20/20` streams HTTP `206`; `POST /api/events` `202`)
+  - `node server/video/verify.mjs` (`16` matched / `2` `no_match` hidden across Malayalam, Tamil, Hindi, English; `0` quota burned on cache repeat) + `node server/video/quota.test.mjs` (`DAILY_QUOTA_LIMIT=8000`, key redaction, `quotaExhausted` fallback)
+  - `node templates/video-rank.test.mjs` & `node templates/video-sync-controller.test.mjs` (`10` scenarios passed)
+- [x] **Hardening & Budgets ([docs/HARDEN.md](file:///c:/Projects/Music_Player/docs/HARDEN.md)):** 100-track Playwright CDP soak (`6.35 MB` heap, `+0.40 MB` track 20→100, flat `1453` Blink DOM `Nodes`, `0` playback long tasks, `41.5 ms` max click latency, `0.0` CLS), Slow 4G / `403` expiry / `devicechange` / `visibilitychange` / offline start pass, two-build PWA update (`v1` → `harden-v3` without mid-song reload, state restored), Lighthouse **`100` Perf / `100` A11y / `100` Best Practices** (`FCP 0.8 s`, `LCP 0.8 s`, `TBT 10 ms`).
+- [x] **API Secret Isolation:** Verified **`0`** occurrences of `YOUTUBE_API_KEY` or its value across all 16 files in `client/dist/`. Server-only variable must be configured on the Render backend (`YOUTUBE_API_KEY`) prior to live traffic; **never** add `VITE_YOUTUBE_API_KEY` to Vercel or client env.
+- [x] **Vercel Routing Fixed:** Removed stale `/api/youtube/video-match` override in [vercel.json](file:///c:/Projects/Music_Player/vercel.json) so production requests route through `/api/:path*` to the Render Express backend (carrying `YOUTUBE_API_KEY`, `video_map`, and `youtube_quota`) while keeping `/api/saavn-india-gateway` on Vercel `bom1`.
+- [x] **Headers & Build Tag:** [vercel.json](file:///c:/Projects/Music_Player/vercel.json) enforces `Cache-Control: no-cache, no-store, must-revalidate` on `/index.html`, `/sw.js`, `/registerSW.js`, and `/manifest.webmanifest`, and `public, max-age=31536000, immutable` on `/assets/*`. Build stamp (`__APP_VERSION__` = `<sha> <YYYY-MM-DD>`) displays in **Settings → About**.
 
-## Database & Auth Compatibility (Verified Against `origin/main`)
-- **Backend / Database (`server/`, `api/`, MongoDB `UserAuth`, `User`, `Playlist`, `Track`):** **Zero schema or endpoint changes** between `origin/main` and `rebuild`. All existing `/api/auth/*`, `/api/bootstrap`, `/api/playlists/*`, `/api/favorites/:id`, `/api/preferences`, `/api/history`, `/api/external/search`, `/api/trending`, `/api/saavn/stream`, and `/api/saavn-india-gateway` endpoints continue operating unchanged.
-- **Client Persistence (additive only):** New IndexedDB store (`auralis_rebuild_v1`) stores `settings`, `playback` queue/position snapshot, `metadata_cache`, and `album_colors` alongside preserved legacy `localStorage` keys (`auralis:dsp_settings`, `auralis:eq_settings`, `auralis:custom_eq_presets`, `auralis:lastTrack`, `auralis:lastPosition`, `auralis:settings_v2`, `auralis:hasSession`).
+---
 
-## Release (Requires Explicit Written Owner Approval)
-1. **Owner confirms merge explicitly** in chat (`"merge rebuild to main"` or similar). `/next` alone does not authorize merging to `main`.
-2. Merge `rebuild` into `main` (`git checkout main && git pull --ff-only origin main && git merge --no-ff rebuild && git push origin main`). Vercel's production branch is `main` and builds via `cd client && npm install && npm run build` -> `client/dist` at `https://auralis-music-player.vercel.app`.
-3. Wait for the Vercel production deployment on `main` to reach **Ready**.
+## 2. Additive Database & Auth Compatibility (Verified Against `main`)
 
-## Verify on the Live URL (`https://auralis-music-player.vercel.app`)
-- [ ] `curl -I https://auralis-music-player.vercel.app/index.html` returns `Cache-Control: no-cache, no-store, must-revalidate`
-- [ ] `curl -I https://auralis-music-player.vercel.app/sw.js` returns `Cache-Control: no-cache, no-store, must-revalidate`
-- [ ] `curl -I https://auralis-music-player.vercel.app/manifest.webmanifest` returns `Cache-Control: no-cache, no-store, must-revalidate`
-- [ ] `curl -I` on a hashed asset under `/assets/` returns `Cache-Control: public, max-age=31536000, immutable`
-- [ ] Settings → About displays the new `<main-sha> <date>` build version
-- [ ] Play a track; confirm Sound sheet, Deep Bass / Malayalam Film presets, and Liked Songs / `True Bass` / `Fav` / `English Songs` playlists work
-- [ ] On an already-open older tab: focus tab (or wait hourly check) to confirm `"New version ready"` + `Reload` toast appears without interrupting playback, and restores queue + position on Reload
+All MongoDB and client storage changes between `main` and `rebuild` are **100% additive**. Zero fields or collections were renamed or dropped on existing `User` or `Playlist` schemas, and all legacy endpoints (`/api/auth/*`, `/api/bootstrap`, `/api/playlists/*`, `/api/favorites/:id`, `/api/preferences`, `/api/history`, `/api/trending`, `/api/saavn/stream`) remain intact so cached clients keep operating seamlessly during rollout.
 
-## Rollback
-- **Frontend:** Vercel dashboard → Deployments → promote the previous production deployment on `main`.
-- **Database & Client State:** Zero destructive migrations shipped; older clients remain compatible with MongoDB without any database rollback needed.
+| Artifact / Collection | Change Type | Purpose & Compatibility |
+|---|---|---|
+| `play_events` ([PlayEvent.js](file:///c:/Projects/Music_Player/server/models/PlayEvent.js)) | **New additive collection** | Stores `play_start`, `play_30s`, `play_complete`, `skip`, `like`, `unlike` with 90-day TTL index |
+| `track_stats` ([TrackStat.js](file:///c:/Projects/Music_Player/server/models/TrackStat.js)) | **New additive collection** | Per-track counters (`plays30s`, `completes`, `skips`, `likes`, `recent72hPlays`) for discovery ranking |
+| `zero_result_queries` ([SearchMiss.js](file:///c:/Projects/Music_Player/server/models/SearchMiss.js)) | **New additive collection** | Tracks zero-hit queries `(normalizedQuery, language)` to tune phonetic/fuzzy search |
+| `video_map` ([VideoMap.js](file:///c:/Projects/Music_Player/server/models/VideoMap.js)) | **New additive collection** | Caches matched official videos (`30 d`), `no_match` (`7 d`), `offsetSec`, JioSaavn native video preference, and owner overrides |
+| `youtube_quota` ([YoutubeQuota.js](file:///c:/Projects/Music_Player/server/models/YoutubeQuota.js)) | **New additive collection** | Daily UTC unit tracking enforcing the `8,000` units/day guard cleanly |
+| `User` & `Playlist` collections | **Unchanged** | Legacy `favorites`, `likedSongs`, `history`, `playlists` (`Liked Songs`, `True Bass`, `Fav`, `English Songs`), and preferences remain untouched |
+| Client IndexedDB (`auralis_rebuild_v1`) | **New additive local DB** | Migrates legacy `auralis:dsp_settings`, `eq_settings`, `lastTrack`, `lastPosition`, and `settings_v2` cleanly via [migrate.ts](file:///c:/Projects/Music_Player/client/src/persistence/migrate.ts) without deleting auth/session keys |
 
-## Changelog (Auralis Rebuild on `rebuild`)
-- **Strict TypeScript + Store Architecture:** Replaced multi-context cascade with strict TypeScript + selector-subscribed Zustand stores (`playerStore`, `playbackClockStore`, `queueStore`, `settingsStore`, `libraryStore`, `uiStore`), IndexedDB persistence/migration, and zod-validated `MusicProvider` (JioSaavn direct CORS `*` streaming, no audio proxy).
-- **29-Node Streaming Audio Engine:** Single `AudioContext({ latencyHint: 'playback' })`, permanent dual decks (`deckA` / `deckB`) with `150 ms` gapless AAC blend & configurable `0–12 s` crossfade, preloading strictly after `>= 10 s` buffered ahead, `-0.5 dBFS` look-ahead brickwall limiter `AudioWorklet`, 18 master presets, 10-band EQ, `<= 4 Hz` Web Worker Track Intelligence, single `AnalyserNode` (`<= 15 Hz` visible-only), Slow 4G quality ladder (`320 → 160 → 96 → 48 kbps`), expired-URL mid-song recovery, and `devicechange`/visibility resume.
-- **"Quiet Listening Room" UI (Prototype C):** Warm Ink / Warm Paper CSS variable tokens, self-hosted variable `Instrument Sans`, `Fraunces`, and `Noto Sans Malayalam` (`1.6` line-height), 0 `backdrop-filter` rules, collapsible Sidebar, toggleable Now Playing / drag-reorder Queue panel, 3-zone PlayerBar + SoundSheet (with per-album preset memory), virtualised `56 px` lists via `@tanstack/react-virtual`, Malayalam-first Home switch, Sleep Timer, keyboard shortcuts, and offline-capable prompt-mode PWA updates (`clientsClaim: true` + Reload state restore). Removed `framer-motion`, `node-vibrant`, Tailwind, and legacy 1 MB favicon.
+### New Server Endpoints (`server/index.js`)
+- `GET /api/search` (aggregated parallel search, Manglish phonetics, dedupe, strict language filter)
+- `GET /api/shelves` (ETag + `304`, queued/pre-warmed discovery shelves, original artwork resolution)
+- `POST /api/events` (`202 Accepted` batched play/like telemetry)
+- `GET /api/youtube/video-match` (Data API v3 + JioSaavn native video + quota guard + `cacheOnly=1`)
+- `PATCH /api/video-map/:trackId/offset` (shared +/-`0.1 s` sync nudge persistence)
+- `PUT /api/video-map/:trackId/override` (authenticated owner manual pin/clear override)
+- `GET /api/video-map/quota` (public safe daily quota telemetry — zero secrets exposed)
 
-## Next-Release Follow-Up List
-- Run an unattended 60–120 minute real-network soak & manual Chrome Task Manager memory check against `https://auralis-music-player.vercel.app`.
-- Clean up untracked local kit archives and legacy root files (`app.js`, `server.js`, `index.html`, `styles.css`, `1781*-player-script.js`) after confirming nothing external references them.
-- In a future contract release (only once old cached SW clients have rotated), optionally drop deprecated client `localStorage` keys (`auralis:dsp_settings`, `auralis:eq_settings`, etc.) cleanly.
+---
+
+## 3. Merge & Production Deployment Steps (Requires Explicit Written Owner Approval)
+
+1. **Owner confirms release explicitly** (`"merge rebuild to main"` or explicit written go-ahead — `/next` alone never triggers merge).
+2. Ensure Render production environment variables include:
+   - `YOUTUBE_API_KEY` (YouTube Data API v3 server key; **never** exposed in client env)
+   - Existing `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET`, `ALLOWED_ORIGINS` (`https://auralis-music-player.vercel.app`)
+3. Merge `rebuild` into `main` cleanly and push:
+   ```bash
+   git checkout main
+   git pull --ff-only origin main
+   git merge --no-ff rebuild -m "release: ship Auralis v3 rebuild to main"
+   git push origin main
+   ```
+4. Wait for **Vercel** (`https://auralis-music-player.vercel.app`) and **Render** (`https://auralis-music-player-ta1r.onrender.com`) deployments from `main` to report **Ready / Live**.
+
+---
+
+## 4. Live URL Post-Deploy Verification (`https://auralis-music-player.vercel.app`)
+- [ ] `curl -I https://auralis-music-player.vercel.app/index.html` → `Cache-Control: no-cache, no-store, must-revalidate`
+- [ ] `curl -I https://auralis-music-player.vercel.app/sw.js` → `Cache-Control: no-cache, no-store, must-revalidate`
+- [ ] `curl -I https://auralis-music-player.vercel.app/manifest.webmanifest` → `Cache-Control: no-cache, no-store, must-revalidate`
+- [ ] `curl -I` on a hashed `/assets/*.js` file → `Cache-Control: public, max-age=31536000, immutable`
+- [ ] `GET https://auralis-music-player.vercel.app/api/shelves?lang=malayalam` returns `200` with `pickedForYou`, `trending`, `newReleases`, `mostListened`, resolved film covers, and `0` dupes
+- [ ] `GET https://auralis-music-player.vercel.app/api/video-map/quota` returns `hasKey: true`, `limitUnits: 8000`, and zero secret strings
+- [ ] Open app in Chrome, check **Settings → About** shows `<main-sha> <YYYY-MM-DD>`
+- [ ] Play a track on `Malayalam`; verify Sound sheet (`Deep Bass` / `Malayalam Film` presets), library (`Liked Songs`, `True Bass`, `Fav`, `English Songs`), Search, and Music Video two-way sync
+- [ ] On an already-open older tab: focus tab to verify `"New version ready"` + `Reload` toast appears without interrupting active playback, and restores queue + position after clicking `Reload`
+
+---
+
+## 5. Rollback Plan
+- **Frontend (Vercel):** Open Vercel Dashboard → Deployments → select the previous production deployment on `main` → click **Promote to Production** (takes `< 30 s`, no database changes to revert).
+- **Backend (Render):** Trigger manual deploy of the previous `main` commit in Render Dashboard if needed; all newly added collections (`play_events`, `track_stats`, `zero_result_queries`, `video_map`, `youtube_quota`) are isolated from legacy auth/library collections.
+
+---
+
+## 6. Changelog (Auralis v3 Rebuild on `rebuild`)
+- **Foundation & Audio Engine (`auralis-foundation`, `auralis-engine`):** Strict TypeScript + selector-subscribed Zustand stores, zod-validated JioSaavn direct CDN streaming, 29-node single-`AudioContext` graph, dual permanent `<audio>` decks, `-0.5 dBFS` look-ahead brickwall limiter AudioWorklet, 18 master presets + 10-band EQ, `<= 4 Hz` Web Worker Track Intelligence, gapless `150 ms` / `0–12 s` crossfade, Slow 4G quality ladder, expired-URL recovery, prompt-mode PWA updates.
+- **Original Identity & UI v3 (`auralis-ui`):** Spotify-style navigation ergonomics with Auralis Warm Ink / Warm Paper design system, English-only UI chrome, Malayalam typography (`Noto Sans Malayalam`), appearance customization (`Dark/Light/System`, accents, density, card size, reduced motion, panel defaults), `SoundSheet` with collapsed Diagnostics and lazy single-mount fix (`0` DOM leak), virtualized track rows (`@tanstack/react-virtual`).
+- **Search (`auralis-search`):** Parallel 3 s `/api/search` aggregator with 5-min LRU cache, Manglish phonetic normalization + fuzzy ranking, `dedupe.mjs` clustering, strict language filtering, `zero_result_queries`, Top Result layout, chip tabs, Browse All tiles, and `#search/<query>` URLs.
+- **Discovery Engine (`auralis-discovery`):** Probed JioSaavn endpoints, concurrency-limited upstream queue + SWR/stale-if-error cache + language pre-warm, strict language filtering, cross-shelf duplicate removal, original-film artwork resolution (*Asalayavale* → *Khalifa*, *Minnalvala* → *Narivetta*, *Kaattuchembakam* → *Pallichattambi*), and batched `POST /api/events`.
+- **Music Video Companion (`auralis-video`):** YouTube Data API v3 (`search.list` + `videos.list`) + JioSaavn native video preference, `8,000`-unit/day quota guard, `video_map` (`30 d` matched / `7 d` `no_match`), on-demand lazy Video tab mounting/teardown, bidirectional `SyncController` (`16 ms` median drift in 3-min simulation), `+0.1 s`/`-0.1 s` offset nudge, and `?syncdebug=1` telemetry overlay.
+- **Hardening (`auralis-harden`):** Verified 100-track CDP soak (`6.35 MB` heap, `+0.40 MB` growth, `1453` flat nodes), Lighthouse `100/100/100`, Slow 4G/offline/expiry/`devicechange`, 2-build PWA update restore, and India-gateway search/art resilience fallback.
+
+---
+
+## 7. Follow-Up List (Next Release)
+- Configure and verify `YOUTUBE_API_KEY` on the Render production service dashboard right after merge.
+- Run an unattended 60–120 minute playback soak and live `devicechange`/Slow 4G pass on `https://auralis-music-player.vercel.app` once deployed.
+- Remove legacy root files (`app.js`, `server.js`, `index.html`, `styles.css`, `1781*-player-script.js`) and untracked local kit archives in a follow-up cleanup release after verifying nothing external references them.
+- In a future contract release once old SW clients have rotated, optionally prune deprecated `localStorage` keys (`auralis:dsp_settings`, `auralis:eq_settings`, `auralis:custom_eq_presets`, `auralis:settings_v2`).
