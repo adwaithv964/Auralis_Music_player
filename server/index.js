@@ -37,7 +37,9 @@ const Playlist = require('./models/Playlist');
 const User     = require('./models/User');
 const UserAuth = require('./models/UserAuth');
 const { fetchTrending } = require('./trendingService');
-const { requireAuth }   = require('./middleware/auth');
+const { requireAuth, optionalAuth } = require('./middleware/auth');
+const { getShelves, startPrewarmScheduler } = require('./discovery/shelves');
+const { recordEvents } = require('./discovery/events');
 const {
   parseQuery,
   classifyVersion,
@@ -1227,6 +1229,53 @@ app.get("/api/stream", wrap(async (req, res) => {
   pump().catch(() => { try { res.end(); } catch (_) {} });
 }));
 
+// "?"? Discovery Shelves & Play Events (v3) "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
+app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
+  const lang = String(req.query.lang || "malayalam").trim();
+  const name = String(req.query.name || "").trim();
+
+  let userHistory = [];
+  let likedSongs = [];
+  if (req.userId && mongoose.connection.readyState === 1) {
+    try {
+      const user = await User.findById(req.userId).select("history likedSongs").lean();
+      if (user) {
+        userHistory = Array.isArray(user.history)
+          ? [...user.history].sort((a, b) => new Date(b.playedAt) - new Date(a.playedAt)).slice(0, 40)
+          : [];
+        likedSongs = Array.isArray(user.likedSongs)
+          ? [...user.likedSongs].sort((a, b) => new Date(b.likedAt) - new Date(a.likedAt)).slice(0, 40)
+          : [];
+      }
+    } catch {
+      // keep anonymous fallback
+    }
+  }
+
+  const payload = await getShelves({
+    lang,
+    name,
+    userId: req.userId || null,
+    userHistory,
+    likedSongs,
+  });
+
+  const etag = `"shelves-${payload.language}-${payload.updatedAt}-${payload.shelves.map((s) => `${s.name}:${s.tracks.length}`).join(',')}"`;
+  res.setHeader("ETag", etag);
+  res.setHeader("Cache-Control", "private, max-age=60, stale-while-revalidate=840");
+  if (req.headers["if-none-match"] === etag) {
+    return res.status(304).end();
+  }
+  res.json(payload);
+}));
+
+app.post("/api/events", optionalAuth, wrap(async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const events = Array.isArray(body.events) ? body.events : (body.trackId ? [body] : []);
+  const result = await recordEvents(req.userId || null, events);
+  res.status(202).json(result);
+}));
+
 // "?"? Aggregated Search (v3) "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
 app.get("/api/search", wrap(async (req, res) => {
   const q     = String(req.query.q || "").trim();
@@ -1646,8 +1695,11 @@ app.use("/api/{*path}", (_req, res) => res.status(404).json({ error: "Not found"
 // ??????????????????????????????????????????????????????????????????????
 // Start HTTP immediately so Vite proxy doesn't get ECONNREFUSED
 const server = app.listen(port, () => {
-  console.log(`Auralis API at http://localhost:${port}`);;
-  console.log("  YouTube full tracks | iTunes catalog | Malayalam/Tamil/Hindi/English");;
+  console.log(`Auralis API at http://localhost:${port}`);
+  console.log("  YouTube full tracks | iTunes catalog | Malayalam/Tamil/Hindi/English");
+  if (process.env.AURALIS_DISABLE_PREWARM !== '1') {
+    startPrewarmScheduler();
+  }
 });
 // Prevent keep-alive connections from blocking graceful shutdown
 server.keepAliveTimeout = 65000;

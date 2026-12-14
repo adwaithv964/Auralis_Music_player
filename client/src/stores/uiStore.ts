@@ -1,8 +1,9 @@
 import { create } from 'zustand';
 import { auralisEngine } from '../engine/AudioEngine';
 import { musicProvider } from '../providers/jiosaavn';
-import type { Track, TrendingResponse } from '../providers/schemas';
+import type { ShelvesResponse, Track, TrendingResponse } from '../providers/schemas';
 import { api } from '../services/api';
+import { trackPlayEvent } from '../services/events';
 import { useLibraryStore } from './libraryStore';
 import { useQueueStore } from './queueStore';
 import { useSettingsStore } from './settingsStore';
@@ -81,6 +82,10 @@ interface UiState {
   searchQuery: string;
   externalTracks: Track[];
   trending: TrendingResponse | null;
+  shelvesData: ShelvesResponse | null;
+  shelvesEtag: string | null;
+  shelvesFetchedAt: number;
+  moodTracks: Track[];
   isLoadingCatalog: boolean;
   contextMenu: ContextMenuState | null;
   playlistModalTrack: Track | null;
@@ -103,7 +108,11 @@ interface UiState {
   openPlaylistModal: (track: Track) => void;
   closePlaylistModal: () => void;
   showToast: (msg: string) => void;
-  loadHomeData: (language: string, mood?: string) => Promise<void>;
+  loadHomeData: (
+    language: string,
+    mood?: string,
+    options?: { force?: boolean; background?: boolean },
+  ) => Promise<void>;
   playTrackList: (tracks: Track[], startTrack: Track) => Promise<void>;
   toggleFavorite: (track: Track) => Promise<void>;
 }
@@ -124,6 +133,10 @@ export const useUiStore = create<UiState>((set, get) => ({
     typeof window !== 'undefined' ? parseHash(window.location.hash).page === 'search' ? (parseHash(window.location.hash).id ?? '') : '' : '',
   externalTracks: [],
   trending: null,
+  shelvesData: null,
+  shelvesEtag: null,
+  shelvesFetchedAt: 0,
+  moodTracks: [],
   isLoadingCatalog: false,
   contextMenu: null,
   playlistModalTrack: null,
@@ -178,7 +191,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   setFullscreenNowOpen: (fullscreenNowOpen) => set({ fullscreenNowOpen }),
 
   setMood: (mood) => {
-    set({ mood });
+    set({ mood, ...(mood ? {} : { moodTracks: [] }) });
     const lang = useSettingsStore.getState().language;
     void get().loadHomeData(lang, mood);
   },
@@ -202,20 +215,73 @@ export const useUiStore = create<UiState>((set, get) => ({
     }, 3000);
   },
 
-  loadHomeData: async (language, mood = '') => {
-    set({ isLoadingCatalog: true });
+  loadHomeData: async (language, mood = '', options = {}) => {
+    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const background = Boolean(options.background);
+    if (!background) {
+      set({ isLoadingCatalog: true });
+    }
     try {
-      const [searchRes, trendingRes] = await Promise.allSettled([
-        musicProvider.search('', { language, mood, page: 0, limit: 50 }),
-        musicProvider.trending(language),
-      ]);
-      const tracks = searchRes.status === 'fulfilled' ? searchRes.value.tracks : [];
-      const trending = trendingRes.status === 'fulfilled' ? trendingRes.value : null;
-      set({ externalTracks: tracks, ...(trending ? { trending } : {}) });
+      if (mood && mood.trim()) {
+        if (musicProvider.searchAll) {
+          const agg = await musicProvider.searchAll(mood.trim(), {
+            language: normLang,
+            types: 'songs',
+            limit: 40,
+          });
+          set({ moodTracks: agg.songs, externalTracks: agg.songs });
+        } else {
+          const searchRes = await musicProvider.search('', {
+            language: normLang,
+            mood: mood.trim(),
+            page: 0,
+            limit: 40,
+          });
+          set({ moodTracks: searchRes.tracks, externalTracks: searchRes.tracks });
+        }
+        return;
+      }
+
+      if (musicProvider.shelves) {
+        const prev = get().shelvesData;
+        const sameLang = prev?.language === normLang;
+        const res = await musicProvider.shelves(normLang, {
+          etag: sameLang ? get().shelvesEtag : null,
+          force: options.force,
+        });
+        if (res.notModified && sameLang) {
+          set({ shelvesFetchedAt: Date.now() });
+          return;
+        }
+        if (res.data) {
+          if (
+            prev &&
+            prev.language === res.data.language &&
+            prev.updatedAt === res.data.updatedAt &&
+            !options.force
+          ) {
+            set({ shelvesEtag: res.etag, shelvesFetchedAt: Date.now() });
+            return;
+          }
+          set({
+            shelvesData: res.data,
+            shelvesEtag: res.etag,
+            shelvesFetchedAt: Date.now(),
+            moodTracks: [],
+          });
+          return;
+        }
+      }
+
+      // Fallback only if provider has no shelves() implementation
+      const trendingRes = await musicProvider.trending(normLang);
+      set({ trending: trendingRes });
     } catch {
-      // keep existing data on transient offline error
+      // keep existing data on transient offline error (stale-if-error)
     } finally {
-      set({ isLoadingCatalog: false });
+      if (!background) {
+        set({ isLoadingCatalog: false });
+      }
     }
   },
 
@@ -237,6 +303,7 @@ export const useUiStore = create<UiState>((set, get) => ({
     const isFav = prevFavs.includes(track.id);
 
     // Optimistic update + immediate toast
+    trackPlayEvent(isFav ? 'unlike' : 'like', track, 0);
     if (isFav) {
       lib.setFavorites(prevFavs.filter((id) => id !== track.id));
       lib.setLikedSongs(prevLiked.filter((s) => s.id !== track.id));

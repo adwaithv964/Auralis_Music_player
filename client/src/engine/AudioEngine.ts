@@ -1,5 +1,6 @@
 import { musicProvider } from '../providers/jiosaavn';
 import type { StreamQuality, Track } from '../providers/schemas';
+import { trackPlayEvent } from '../services/events';
 import { useLibraryStore } from '../stores/libraryStore';
 import {
   usePlaybackClockStore,
@@ -100,6 +101,9 @@ export class AuralisAudioEngine {
   private lastResolvingToken = 0;
   private toastListener: ((message: string) => void) | null = null;
   private boundLifecycleCleanup: (() => void) | null = null;
+  private eventTrack: Track | null = null;
+  private sent30s = false;
+  private sentComplete = false;
 
   constructor() {
     const makeDeck = (id: DeckId): DeckSlot => {
@@ -350,6 +354,16 @@ export class AuralisAudioEngine {
       if (now - this.lastClockPushMs >= 240) {
         this.lastClockPushMs = now;
         usePlaybackClockStore.getState().setClock(cur, dur, bufferedAhead);
+        if (this.eventTrack && this.eventTrack.id === usePlayerStore.getState().currentTrack?.id) {
+          if (!this.sent30s && cur >= 30) {
+            this.sent30s = true;
+            trackPlayEvent('play_30s', this.eventTrack, cur);
+          }
+          if (!this.sentComplete && dur > 5 && cur >= dur - 2) {
+            this.sentComplete = true;
+            trackPlayEvent('play_complete', this.eventTrack, cur);
+          }
+        }
         const sleep = useSettingsStore.getState().sleepTimer;
         if (sleep.mode === 'duration' && sleep.endsAt && Date.now() >= sleep.endsAt) {
           useSettingsStore.getState().cancelSleepTimer();
@@ -461,6 +475,10 @@ export class AuralisAudioEngine {
 
     audio.addEventListener('ended', () => {
       if (slot.id !== this.activeDeckId || this.isCrossfading) return;
+      if (this.eventTrack && !this.sentComplete) {
+        this.sentComplete = true;
+        trackPlayEvent('play_complete', this.eventTrack, audio.duration || audio.currentTime || 0);
+      }
       const sleep = useSettingsStore.getState().sleepTimer;
       if (sleep.mode === 'end_of_track') {
         useSettingsStore.getState().cancelSleepTimer();
@@ -534,6 +552,14 @@ export class AuralisAudioEngine {
 
       usePlayerStore.getState().setActiveDeck(inSlot.id);
       usePlayerStore.getState().setTrack(next);
+      if (this.eventTrack && !this.sentComplete) {
+        this.sentComplete = true;
+        trackPlayEvent('play_complete', this.eventTrack, outSlot.el.currentTime || 0);
+      }
+      this.eventTrack = next;
+      this.sent30s = false;
+      this.sentComplete = false;
+      trackPlayEvent('play_start', next, 0);
       this.intelligence.reset(next.id);
       this.updateMediaSessionMetadata(next);
       useLibraryStore.getState().pushHistory(next);
@@ -622,7 +648,25 @@ export class AuralisAudioEngine {
     }, backoff);
   }
 
+  private beginTrackAnalytics(track: Track): void {
+    const prev = this.eventTrack;
+    if (prev && !this.sentComplete && this.activeDeck.hasStartedPlaying) {
+      const pos = this.activeDeck.el.currentTime || 0;
+      const dur = Number.isFinite(this.activeDeck.el.duration)
+        ? this.activeDeck.el.duration
+        : (prev.duration || 0);
+      if (dur > 10 && pos < dur - 5) {
+        trackPlayEvent('skip', prev, pos);
+      }
+    }
+    this.eventTrack = track;
+    this.sent30s = false;
+    this.sentComplete = false;
+    trackPlayEvent('play_start', track, 0);
+  }
+
   async playTrack(track: Track, startPositionSec = 0): Promise<void> {
+    this.beginTrackAnalytics(track);
     const token = ++this.resolvingSeq;
     this.lastResolvingToken = token;
 

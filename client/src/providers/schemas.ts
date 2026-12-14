@@ -29,6 +29,11 @@ export const TrackSchema = z.object({
   lyrics: z.array(z.string()).optional(),
   playedAt: z.union([z.string(), z.number(), z.date()]).optional(),
   likedAt: z.union([z.string(), z.number(), z.date()]).optional(),
+  artQuality: z.string().optional(),
+  source: z.string().optional(),
+  fetchedAt: z.number().optional(),
+  rankReason: z.string().optional(),
+  cluster: z.string().optional(),
 }).passthrough();
 
 export type Track = z.infer<typeof TrackSchema>;
@@ -127,6 +132,54 @@ export const TrendingResponseSchema = z.object({
 });
 
 export type TrendingResponse = z.infer<typeof TrendingResponseSchema>;
+
+export const DiscoveryShelfSchema = z.object({
+  name: z.string(),
+  title: z.string(),
+  tracks: z.array(TrackSchema).default([]),
+  ttlMs: z.number().optional(),
+});
+
+export type DiscoveryShelf = z.infer<typeof DiscoveryShelfSchema>;
+
+export const DiscoveryArtistSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  artworkUrl: z.string().default(''),
+  language: z.string().default(''),
+  source: z.string().optional(),
+  fetchedAt: z.number().optional(),
+  rankReason: z.string().optional(),
+});
+
+export type DiscoveryArtist = z.infer<typeof DiscoveryArtistSchema>;
+
+export const DiscoveryAlbumSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  artist: z.string().default(''),
+  artworkUrl: z.string().default(''),
+  language: z.string().default(''),
+  releaseDate: z.string().optional(),
+  year: z.string().optional(),
+  source: z.string().optional(),
+  fetchedAt: z.number().optional(),
+});
+
+export type DiscoveryAlbum = z.infer<typeof DiscoveryAlbumSchema>;
+
+export const ShelvesResponseSchema = z.object({
+  language: z.string(),
+  updatedAt: z.number(),
+  fetchedAt: z.number(),
+  ttlSec: z.number().default(900),
+  excludedByLanguageCount: z.number().default(0),
+  shelves: z.array(DiscoveryShelfSchema).default([]),
+  popularArtists: z.array(DiscoveryArtistSchema).default([]),
+  albums: z.array(DiscoveryAlbumSchema).default([]),
+});
+
+export type ShelvesResponse = z.infer<typeof ShelvesResponseSchema>;
 
 export const AlbumDetailsSchema = z.object({
   id: z.string(),

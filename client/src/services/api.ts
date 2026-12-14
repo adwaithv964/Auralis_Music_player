@@ -11,6 +11,10 @@ let _token: string | null = null;
 let _refreshFn: (() => Promise<string>) | null = null;
 let _onLogout: (() => void) | null = null;
 
+export function getApiToken(): string | null {
+  return _token;
+}
+
 export function setApiToken(
   token: string | null,
   refreshFn: (() => Promise<string>) | null,

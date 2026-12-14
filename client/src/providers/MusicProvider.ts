@@ -3,10 +3,17 @@ import type {
   AlbumDetails,
   PlaylistDetails,
   SearchResult,
+  ShelvesResponse,
   StreamQuality,
   Track,
   TrendingResponse,
 } from './schemas';
+
+export interface ShelvesOptions {
+  etag?: string | null;
+  force?: boolean;
+  signal?: AbortSignal;
+}
 
 export interface SearchOptions {
   language?: string;
@@ -39,5 +46,10 @@ export interface MusicProvider {
   album(id: string, signal?: AbortSignal): Promise<AlbumDetails | null>;
   playlist(id: string, signal?: AbortSignal): Promise<PlaylistDetails | null>;
   trending(language?: string, signal?: AbortSignal): Promise<TrendingResponse>;
+  shelves?(language?: string, options?: ShelvesOptions): Promise<{
+    notModified: boolean;
+    etag: string | null;
+    data: ShelvesResponse | null;
+  }>;
   lyrics?(id: string, signal?: AbortSignal): Promise<string[] | null>;
 }

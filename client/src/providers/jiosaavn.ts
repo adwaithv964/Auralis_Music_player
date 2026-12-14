@@ -2,9 +2,11 @@ import {
   getMetadataCache,
   setMetadataCache,
 } from '../persistence/db';
+import { getApiToken } from '../services/api';
 import type {
   MusicProvider,
   SearchOptions,
+  ShelvesOptions,
   StreamResolution,
 } from './MusicProvider';
 import {
@@ -12,6 +14,7 @@ import {
   AlbumDetailsSchema,
   PlaylistDetailsSchema,
   SearchResultSchema,
+  ShelvesResponseSchema,
   StreamResolveResponseSchema,
   TrackSchema,
   TrendingResponseSchema,
@@ -19,6 +22,7 @@ import {
   type AlbumDetails,
   type PlaylistDetails,
   type SearchResult,
+  type ShelvesResponse,
   type StreamQuality,
   type Track,
   type TrendingResponse,
@@ -416,6 +420,45 @@ export class JioSaavnProvider implements MusicProvider {
       },
       signal,
     );
+  }
+
+  async shelves(
+    language = 'malayalam',
+    options: ShelvesOptions = {},
+  ): Promise<{ notModified: boolean; etag: string | null; data: ShelvesResponse | null }> {
+    const lang = language.trim().toLowerCase() || 'malayalam';
+    const params = new URLSearchParams({ lang });
+    if (options.force) params.set('force', '1');
+
+    const headers: Record<string, string> = {};
+    const token = getApiToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+    if (options.etag && !options.force) headers['If-None-Match'] = options.etag;
+
+    const res = await fetch(`/api/shelves?${params.toString()}`, {
+      headers,
+      signal: options.signal,
+    });
+
+    if (res.status === 304) {
+      return {
+        notModified: true,
+        etag: res.headers.get('etag') || options.etag || null,
+        data: null,
+      };
+    }
+
+    if (!res.ok) {
+      throw new Error(`Shelves failed: ${res.status}`);
+    }
+
+    const raw: unknown = await res.json();
+    const parsed = ShelvesResponseSchema.parse(raw);
+    return {
+      notModified: false,
+      etag: res.headers.get('etag') || null,
+      data: parsed,
+    };
   }
 
   async lyrics(id: string, signal?: AbortSignal): Promise<string[] | null> {

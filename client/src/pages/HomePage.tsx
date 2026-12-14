@@ -1,10 +1,10 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronLeftIcon, ChevronRightIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackCard } from '../components/ui/TrackCard';
 import type { Track } from '../providers/schemas';
 import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore } from '../stores';
-import { cleanTrackTitle, resolveTrackArtwork } from '../utils/artwork';
+import { artThumb, cleanTrackTitle, resolveTrackArtwork } from '../utils/artwork';
 import styles from './Pages.module.css';
 
 const LANGUAGES = [
@@ -114,45 +114,82 @@ export function HomePage() {
   const mood = useUiStore((s) => s.mood);
   const setMood = useUiStore((s) => s.setMood);
   const loadHomeData = useUiStore((s) => s.loadHomeData);
-  const externalTracks = useUiStore((s) => s.externalTracks);
-  const trending = useUiStore((s) => s.trending);
+  const shelvesData = useUiStore((s) => s.shelvesData);
+  const shelvesFetchedAt = useUiStore((s) => s.shelvesFetchedAt);
+  const moodTracks = useUiStore((s) => s.moodTracks);
   const isLoadingCatalog = useUiStore((s) => s.isLoadingCatalog);
   const playTrackList = useUiStore((s) => s.playTrackList);
+  const navigate = useUiStore((s) => s.navigate);
 
   const playHistory = useLibraryStore((s) => s.playHistory);
   const likedSongs = useLibraryStore((s) => s.likedSongs);
-  const localTracks = useLibraryStore((s) => s.localTracks);
 
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
   const normalizedLang =
     LANGUAGES.find((l) => l.id.toLowerCase() === language.toLowerCase())?.id ?? 'Malayalam';
+  const langKey = normalizedLang.toLowerCase();
+
+  // Refresh on Home mount and when tab regains focus after TTL without reshuffling under cursor
+  useEffect(() => {
+    const ttlMs = ((shelvesData?.ttlSec ?? 900) || 900) * 1000;
+    const isSameLang = shelvesData?.language === langKey;
+    const isStale = !isSameLang || Date.now() - shelvesFetchedAt >= ttlMs;
+
+    if (!mood && isStale) {
+      void loadHomeData(normalizedLang, '', { background: Boolean(isSameLang) });
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState !== 'visible' || mood) return;
+      const st = useUiStore.getState();
+      const curTtl = ((st.shelvesData?.ttlSec ?? 900) || 900) * 1000;
+      if (st.shelvesData?.language !== langKey || Date.now() - st.shelvesFetchedAt >= curTtl) {
+        void st.loadHomeData(normalizedLang, '', { background: st.shelvesData?.language === langKey });
+      }
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [langKey, normalizedLang, mood, shelvesData?.language, shelvesData?.ttlSec, shelvesFetchedAt, loadHomeData]);
+
+  const activeShelves = useMemo(() => {
+    if (mood) return [];
+    if (!shelvesData || shelvesData.language !== langKey) return [];
+    return shelvesData.shelves.filter((shelf) => shelf.tracks.length >= 4);
+  }, [mood, shelvesData, langKey]);
+
+  const popularArtists = useMemo(() => {
+    if (mood || !shelvesData || shelvesData.language !== langKey) return [];
+    return shelvesData.popularArtists.slice(0, 6);
+  }, [mood, shelvesData, langKey]);
+
+  const newAlbums = useMemo(() => {
+    if (mood || !shelvesData || shelvesData.language !== langKey) return [];
+    return shelvesData.albums.slice(0, 6);
+  }, [mood, shelvesData, langKey]);
 
   const quickItems = useMemo(() => {
-    const merged = [...playHistory, ...likedSongs, ...(trending?.trending ?? []), ...externalTracks];
+    const merged = [...playHistory, ...likedSongs];
     const seen = new Set<string>();
     return merged
       .filter((t) => {
-        if (seen.has(t.id)) return false;
+        if (!t?.id || seen.has(t.id)) return false;
+        if (langKey !== 'all' && (t.language || '').toLowerCase() !== langKey) {
+          return false;
+        }
         seen.add(t.id);
         return true;
       })
       .slice(0, 6);
-  }, [playHistory, likedSongs, trending, externalTracks]);
+  }, [playHistory, likedSongs, langKey]);
 
-  const featuredTracks = useMemo(() => {
-    const list = externalTracks.length ? externalTracks : localTracks;
-    return list.slice(0, 12);
-  }, [externalTracks, localTracks]);
-
-  const trendingTracks = trending?.trending?.slice(0, 12) ?? [];
-  const viralTracks = trending?.viral?.slice(0, 12) ?? [];
-  const newReleaseTracks = trending?.newReleases?.slice(0, 12) ?? [];
-  const movieTracks = trending?.movieTracks?.slice(0, 12) ?? [];
-
+  const activeMoodLabel = MOODS.find((m) => m.id === mood)?.label ?? mood;
   const heading =
     normalizedLang === 'All' ? 'Listen Across Languages' : `${normalizedLang} Music`;
+  const showingSkeleton =
+    isLoadingCatalog && (mood ? moodTracks.length === 0 : activeShelves.length === 0);
 
   return (
     <div className={styles.page}>
@@ -197,8 +234,8 @@ export function HomePage() {
         ))}
       </div>
 
-      {/* Continue Listening quick grid */}
-      {quickItems.length > 0 && (
+      {/* Continue Listening quick grid (user's own history/likes in current language) */}
+      {!mood && quickItems.length > 0 && (
         <section aria-label="Continue listening">
           <div className={styles.quickGrid}>
             {quickItems.map((track) => {
@@ -229,7 +266,7 @@ export function HomePage() {
         </section>
       )}
 
-      {isLoadingCatalog && featuredTracks.length === 0 && trendingTracks.length === 0 && (
+      {showingSkeleton && (
         <section className={styles.shelf} aria-label="Loading recommendations">
           <h2 className={styles.shelfTitle}>Loading shelves</h2>
           <div className={styles.shelfRow}>
@@ -240,68 +277,105 @@ export function HomePage() {
         </section>
       )}
 
-      {featuredTracks.length > 0 && (
-        <ShelfSection
-          title="Picked for you"
-          tracks={featuredTracks}
-          currentTrackId={currentTrackId}
-          isPlaying={isPlaying}
-          onPlay={(t) => void playTrackList(featuredTracks, t)}
-        />
-      )}
+      {mood ? (
+        moodTracks.length >= 4 && (
+          <ShelfSection
+            title={`${activeMoodLabel} · ${normalizedLang}`}
+            tracks={moodTracks}
+            currentTrackId={currentTrackId}
+            isPlaying={isPlaying}
+            onPlay={(t) => void playTrackList(moodTracks, t)}
+          />
+        )
+      ) : (
+        <>
+          {activeShelves.map((shelf) => (
+            <ShelfSection
+              key={shelf.name}
+              title={shelf.title}
+              tracks={shelf.tracks}
+              currentTrackId={currentTrackId}
+              isPlaying={isPlaying}
+              onPlay={(t) => void playTrackList(shelf.tracks, t)}
+            />
+          ))}
 
-      {trendingTracks.length > 0 && (
-        <ShelfSection
-          title="Trending now"
-          tracks={trendingTracks}
-          currentTrackId={currentTrackId}
-          isPlaying={isPlaying}
-          onPlay={(t) => void playTrackList(trendingTracks, t)}
-        />
-      )}
+          {popularArtists.length >= 4 && (
+            <section className={styles.shelf} aria-label="Popular artists">
+              <div className={styles.shelfHeader}>
+                <h2 className={styles.shelfTitle}>Popular artists</h2>
+              </div>
+              <div className={styles.cardGrid}>
+                {popularArtists.map((artist) => (
+                  <button
+                    key={artist.id || artist.name}
+                    type="button"
+                    className={styles.entityCard}
+                    onClick={() => navigate({ page: 'artist', id: artist.name })}
+                  >
+                    <div className={styles.entityCover} style={{ borderRadius: '50%' }}>
+                      <TrackArtwork
+                        src={artist.artworkUrl ? artThumb(artist.artworkUrl) : ''}
+                        alt={artist.name}
+                        iconSize={26}
+                      />
+                    </div>
+                    <span className={styles.entityTitle}>{artist.name}</span>
+                    <span className={styles.entitySub}>Artist</span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
 
-      {movieTracks.length > 0 && (
-        <ShelfSection
-          title="Film soundtracks"
-          tracks={movieTracks}
-          currentTrackId={currentTrackId}
-          isPlaying={isPlaying}
-          onPlay={(t) => void playTrackList(movieTracks, t)}
-        />
-      )}
-
-      {newReleaseTracks.length > 0 && (
-        <ShelfSection
-          title="New releases"
-          tracks={newReleaseTracks}
-          currentTrackId={currentTrackId}
-          isPlaying={isPlaying}
-          onPlay={(t) => void playTrackList(newReleaseTracks, t)}
-        />
-      )}
-
-      {viralTracks.length > 0 && (
-        <ShelfSection
-          title="Most listened"
-          tracks={viralTracks}
-          currentTrackId={currentTrackId}
-          isPlaying={isPlaying}
-          onPlay={(t) => void playTrackList(viralTracks, t)}
-        />
+          {newAlbums.length >= 4 && (
+            <section className={styles.shelf} aria-label="New albums">
+              <div className={styles.shelfHeader}>
+                <h2 className={styles.shelfTitle}>New albums</h2>
+              </div>
+              <div className={styles.cardGrid}>
+                {newAlbums.map((alb) => (
+                  <button
+                    key={alb.id}
+                    type="button"
+                    className={styles.entityCard}
+                    onClick={() =>
+                      navigate({
+                        page: 'album',
+                        id: alb.id.startsWith('saavn-alb-') ? alb.id : `saavn-alb-${alb.id}`,
+                      })
+                    }
+                  >
+                    <div className={styles.entityCover}>
+                      <TrackArtwork
+                        src={alb.artworkUrl ? artThumb(alb.artworkUrl) : ''}
+                        alt={alb.title}
+                        iconSize={26}
+                      />
+                    </div>
+                    <span className={styles.entityTitle}>{alb.title}</span>
+                    <span className={styles.entitySub}>
+                      {alb.artist || (alb.year ? `Album · ${alb.year}` : 'Album')}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
       )}
 
       {!isLoadingCatalog &&
-        featuredTracks.length === 0 &&
-        trendingTracks.length === 0 &&
+        (mood ? moodTracks.length < 4 : activeShelves.length === 0) &&
         quickItems.length === 0 && (
           <div className={styles.emptyState}>
             <p style={{ margin: '0 0 12px' }}>
-              Could not load catalogue tracks right now.
+              Could not load catalogue shelves right now.
             </p>
             <button
               type="button"
               className={styles.secondaryBtn}
-              onClick={() => void loadHomeData(normalizedLang, mood)}
+              onClick={() => void loadHomeData(normalizedLang, mood, { force: true })}
             >
               Retry
             </button>

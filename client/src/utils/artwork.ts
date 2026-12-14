@@ -87,7 +87,10 @@ export function resolveTrackArtwork(
   size: 'thumb' | 'large' = 'thumb',
 ): string {
   if (!track.artworkUrl) return '';
-  if (track.artQuality === 'compilation' || isCompilationAlbum(track.album)) {
+  if (track.artQuality === 'compilation') {
+    return '';
+  }
+  if (track.artQuality !== 'original' && isCompilationAlbum(track.album)) {
     return '';
   }
   return size === 'large' ? artLarge(track.artworkUrl) : artThumb(track.artworkUrl);

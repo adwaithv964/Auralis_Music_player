@@ -6,7 +6,7 @@ const VARIANT_WORDS = [
 ];
 
 const COMPILATION_RE =
-  /(replay|hits|superhits|chartbusters?|top\s*\d+|best of|jukebox|mashup|playlist|trending|non[\s-]?stop|evergreen|essentials|\b20\d\d\b.*(hits|replay|top|songs))/i;
+  /(replay|hits|\bhit\s+songs\b|superhits|chartbusters?|top\s*\d+|best of|jukebox|mashup|playlist|trending|non[\s-]?stop|evergreen|essentials|\b20\d\d\b.*(hits|replay|top|songs))/i;
 
 const strip = (s = '') =>
   String(s).normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
