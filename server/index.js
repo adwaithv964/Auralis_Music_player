@@ -39,8 +39,8 @@ const User     = require('./models/User');
 const UserAuth = require('./models/UserAuth');
 const { fetchTrending } = require('./trendingService');
 const { requireAuth, optionalAuth } = require('./middleware/auth');
-const { getShelves, startPrewarmScheduler } = require('./discovery/shelves');
-const { recordEvents } = require('./discovery/events');
+const { getShelves, getMoreShelfItems, startPrewarmScheduler } = require('./discovery/shelves');
+const { recordEvents, getUserPersonalizedSignals } = require('./discovery/events');
 const {
   parseQuery,
   classifyVersion,
@@ -1287,34 +1287,83 @@ app.get("/api/stream", wrap(async (req, res) => {
 }));
 
 // "?"? Discovery Shelves & Play Events (v3) "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
+async function loadUserDiscoveryContext(userId, lang) {
+  const empty = {
+    userHistory: [],
+    likedSongs: [],
+    playlistTracks: [],
+    excludedTrackIds: [],
+    userSignals: null,
+    dbOffline: Boolean(userId) && mongoose.connection.readyState !== 1,
+  };
+  if (!userId || mongoose.connection.readyState !== 1) {
+    return empty;
+  }
+
+  try {
+    const [user, playlists, userSignals] = await Promise.all([
+      User.findOne({ userId }).select("history likedSongs library.excludedTrackIds").lean(),
+      Playlist.find({ userId }).select("tracks updatedAt").sort({ updatedAt: -1 }).limit(10).lean(),
+      getUserPersonalizedSignals(userId, lang),
+    ]);
+
+    const userHistory = Array.isArray(user?.history)
+      ? [...user.history].sort((a, b) => new Date(b.playedAt) - new Date(a.playedAt)).slice(0, 40)
+      : [];
+    const likedSongs = Array.isArray(user?.likedSongs)
+      ? [...user.likedSongs].sort((a, b) => new Date(b.likedAt) - new Date(a.likedAt)).slice(0, 40)
+      : [];
+    const excludedTrackIds = Array.isArray(user?.library?.excludedTrackIds)
+      ? user.library.excludedTrackIds.map(String)
+      : [];
+
+    const playlistTracks = [];
+    for (const pl of playlists || []) {
+      if (!Array.isArray(pl?.tracks)) continue;
+      for (const t of pl.tracks) {
+        if (t && typeof t === "object" && t.id) {
+          playlistTracks.push({
+            id: String(t.id),
+            title: t.title || "",
+            artist: t.artist || "",
+            album: t.album || "",
+            language: t.language || "",
+            addedAt: t.addedAt || pl.updatedAt,
+          });
+          if (playlistTracks.length >= 40) break;
+        }
+      }
+      if (playlistTracks.length >= 40) break;
+    }
+
+    return {
+      userHistory,
+      likedSongs,
+      playlistTracks,
+      excludedTrackIds,
+      userSignals,
+      dbOffline: Boolean(userSignals?.dbOffline),
+    };
+  } catch {
+    return { ...empty, dbOffline: true };
+  }
+}
+
 app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
   const lang = String(req.query.lang || "malayalam").trim();
   const name = String(req.query.name || "").trim();
 
-  let userHistory = [];
-  let likedSongs = [];
-  if (req.userId && mongoose.connection.readyState === 1) {
-    try {
-      const user = await User.findOne({ userId: req.userId }).select("history likedSongs").lean();
-      if (user) {
-        userHistory = Array.isArray(user.history)
-          ? [...user.history].sort((a, b) => new Date(b.playedAt) - new Date(a.playedAt)).slice(0, 40)
-          : [];
-        likedSongs = Array.isArray(user.likedSongs)
-          ? [...user.likedSongs].sort((a, b) => new Date(b.likedAt) - new Date(a.likedAt)).slice(0, 40)
-          : [];
-      }
-    } catch {
-      // keep anonymous fallback
-    }
-  }
-
+  const ctx = await loadUserDiscoveryContext(req.userId || null, lang);
   const payload = await getShelves({
     lang,
     name,
     userId: req.userId || null,
-    userHistory,
-    likedSongs,
+    userHistory: ctx.userHistory,
+    likedSongs: ctx.likedSongs,
+    playlistTracks: ctx.playlistTracks,
+    excludedTrackIds: ctx.excludedTrackIds,
+    userSignals: ctx.userSignals,
+    dbOffline: ctx.dbOffline,
   });
 
   const shelfDigest = crypto
@@ -1323,7 +1372,9 @@ app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
       uid: req.userId ? String(req.userId) : "anon",
       lang: payload.language,
       updatedAt: payload.updatedAt,
-      shelves: payload.shelves.map((s) => [s.name, s.tracks.map((t) => t.id)]),
+      personalized: payload.personalized,
+      dbOffline: payload.dbOffline,
+      shelves: payload.shelves.map((s) => [s.name, s.tracks.map((t) => t.id), Boolean(s.hasMore)]),
     }))
     .digest("hex")
     .slice(0, 16);
@@ -1334,6 +1385,36 @@ app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
   if (req.headers["if-none-match"] === etag) {
     return res.status(304).end();
   }
+  res.json(payload);
+}));
+
+app.get("/api/shelves/more", optionalAuth, wrap(async (req, res) => {
+  const lang = String(req.query.lang || "malayalam").trim();
+  const shelf = String(req.query.shelf || "newReleases").trim();
+  const cursor = String(req.query.cursor || "2").trim();
+  const excludeIds = String(req.query.exclude || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .slice(0, 150);
+
+  const ctx = await loadUserDiscoveryContext(req.userId || null, lang);
+  const payload = await getMoreShelfItems({
+    lang,
+    shelf,
+    cursor,
+    excludeIds,
+    userId: req.userId || null,
+    userHistory: ctx.userHistory,
+    likedSongs: ctx.likedSongs,
+    playlistTracks: ctx.playlistTracks,
+    excludedTrackIds: ctx.excludedTrackIds,
+    userSignals: ctx.userSignals,
+    dbOffline: ctx.dbOffline,
+  });
+
+  res.setHeader("Vary", "Authorization");
+  res.setHeader("Cache-Control", "private, no-cache");
   res.json(payload);
 }));
 
@@ -1583,6 +1664,7 @@ app.put("/api/favorites/:id", requireAuth, wrap(async (req, res) => {
         artworkUrl: trackData.artworkUrl || "",
         duration:   trackData.duration   || 0,
         genre:      trackData.genre      || "",
+        language:   String(trackData.language || "").trim().toLowerCase(),
         sourceType: trackData.sourceType || "itunes",
         likedAt:    new Date(),
       });

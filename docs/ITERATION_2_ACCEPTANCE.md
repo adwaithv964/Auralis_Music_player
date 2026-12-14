@@ -16,10 +16,10 @@ Use this checklist during `/next`. Mark each item only after test evidence exist
 - [x] No fabricated matches, duplicate clusters or irrelevant fuzzy floods.
 
 ## Phase 12 — discovery
-- [ ] Different accounts receive independently derived recommendations.
-- [ ] New releases use verified release dates and sort newest-first.
-- [ ] Pagination is real, deduplicated and has an honest end state.
-- [ ] Cold-start and provider/database outage states are safe and clearly labelled.
+- [x] Different accounts receive independently derived recommendations.
+- [x] New releases use verified release dates and sort newest-first.
+- [x] Pagination is real, deduplicated and has an honest end state.
+- [x] Cold-start and provider/database outage states are safe and clearly labelled.
 
 ## Phase 13 — playlist import
 - [ ] Provider support is documented from current official documentation.

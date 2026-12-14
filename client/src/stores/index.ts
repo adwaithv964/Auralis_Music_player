@@ -11,4 +11,4 @@ export {
   type ThemeMode,
 } from './settingsStore';
 export { useLibraryStore } from './libraryStore';
-export { useUiStore, type AppPage, type AppRoute, type LibraryFilter, type LibrarySort, type RightPanelMode } from './uiStore';
+export { useUiStore, type AppPage, type AppRoute, type LibraryFilter, type LibrarySort, type RightPanelMode, type ShelfPaginationState } from './uiStore';

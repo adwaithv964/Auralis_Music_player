@@ -3,6 +3,7 @@ import type {
   AlbumDetails,
   PlaylistDetails,
   SearchResult,
+  ShelfMoreResponse,
   ShelvesResponse,
   StreamQuality,
   Track,
@@ -12,6 +13,13 @@ import type {
 export interface ShelvesOptions {
   etag?: string | null;
   force?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface ShelfMoreOptions {
+  language?: string;
+  cursor?: string;
+  excludeIds?: string[];
   signal?: AbortSignal;
 }
 
@@ -51,5 +59,6 @@ export interface MusicProvider {
     etag: string | null;
     data: ShelvesResponse | null;
   }>;
+  shelvesMore?(shelf: string, options?: ShelfMoreOptions): Promise<ShelfMoreResponse>;
   lyrics?(id: string, signal?: AbortSignal): Promise<string[] | null>;
 }

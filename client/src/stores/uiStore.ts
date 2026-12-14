@@ -62,6 +62,12 @@ export function routeToHash(route: AppRoute): string {
   }
 }
 
+export interface ShelfPaginationState {
+  loading: boolean;
+  error: string | null;
+  endReason: string | null;
+}
+
 interface ContextMenuState {
   track: Track;
   x: number;
@@ -85,6 +91,7 @@ interface UiState {
   shelvesData: ShelvesResponse | null;
   shelvesEtag: string | null;
   shelvesFetchedAt: number;
+  shelfPagination: Record<string, ShelfPaginationState>;
   moodTracks: Track[];
   isLoadingCatalog: boolean;
   contextMenu: ContextMenuState | null;
@@ -113,12 +120,14 @@ interface UiState {
     mood?: string,
     options?: { force?: boolean; background?: boolean },
   ) => Promise<void>;
+  loadMoreShelf: (shelfName: string, language: string) => Promise<void>;
   resetUiForIdentity: (options?: { resetRoute?: boolean }) => void;
   playTrackList: (tracks: Track[], startTrack: Track) => Promise<void>;
   toggleFavorite: (track: Track) => Promise<void>;
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
+const shelfMoreControllers = new Map<string, AbortController>();
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' },
@@ -137,6 +146,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   shelvesData: null,
   shelvesEtag: null,
   shelvesFetchedAt: 0,
+  shelfPagination: {},
   moodTracks: [],
   isLoadingCatalog: false,
   contextMenu: null,
@@ -259,19 +269,16 @@ export const useUiStore = create<UiState>((set, get) => ({
           return;
         }
         if (res.data) {
-          if (
-            prev &&
-            prev.language === res.data.language &&
-            prev.updatedAt === res.data.updatedAt &&
-            !options.force
-          ) {
-            set({ shelvesEtag: res.etag, shelvesFetchedAt: Date.now() });
+          const sameEtag = Boolean(res.etag && res.etag === get().shelvesEtag);
+          if (sameEtag && sameLang && !options.force) {
+            set({ shelvesFetchedAt: Date.now() });
             return;
           }
           set({
             shelvesData: res.data,
             shelvesEtag: res.etag,
             shelvesFetchedAt: Date.now(),
+            shelfPagination: {},
             moodTracks: [],
           });
           return;
@@ -291,7 +298,93 @@ export const useUiStore = create<UiState>((set, get) => ({
     }
   },
 
+  loadMoreShelf: async (shelfName, language) => {
+    if (!musicProvider.shelvesMore) return;
+    const startEpoch = getApiSessionEpoch();
+    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const current = get().shelvesData;
+    const targetShelf = current?.shelves.find((s) => s.name === shelfName);
+    if (!current || !targetShelf || !targetShelf.hasMore || !targetShelf.nextCursor) return;
+
+    const prevCtrl = shelfMoreControllers.get(shelfName);
+    if (prevCtrl) prevCtrl.abort();
+    const ctrl = new AbortController();
+    shelfMoreControllers.set(shelfName, ctrl);
+
+    set((state) => ({
+      shelfPagination: {
+        ...state.shelfPagination,
+        [shelfName]: { loading: true, error: null, endReason: null },
+      },
+    }));
+
+    try {
+      const existingIds = targetShelf.tracks.map((t) => t.id);
+      const allHomeIds = current.shelves.flatMap((s) => s.tracks.map((t) => t.id));
+      const excludeIds = Array.from(new Set([...existingIds, ...allHomeIds]));
+      const res = await musicProvider.shelvesMore(shelfName, {
+        language: normLang,
+        cursor: targetShelf.nextCursor,
+        excludeIds,
+        signal: ctrl.signal,
+      });
+
+      if (getApiSessionEpoch() !== startEpoch) return;
+      const latest = get().shelvesData;
+      if (!latest || latest.language !== normLang) return;
+
+      set((state) => {
+        const shelvesData = state.shelvesData;
+        if (!shelvesData) return {};
+        const nextShelves = shelvesData.shelves.map((s) => {
+          if (s.name !== shelfName) return s;
+          const seen = new Set(s.tracks.map((t) => t.id));
+          const fresh = res.items.filter((t) => t?.id && !seen.has(t.id));
+          return {
+            ...s,
+            tracks: [...s.tracks, ...fresh],
+            hasMore: Boolean(res.hasMore),
+            nextCursor: res.nextCursor,
+            endReason: res.endReason ?? null,
+          };
+        });
+        return {
+          shelvesData: { ...shelvesData, shelves: nextShelves },
+          shelfPagination: {
+            ...state.shelfPagination,
+            [shelfName]: {
+              loading: false,
+              error: null,
+              endReason: res.hasMore ? null : (res.endReason ?? 'End of list'),
+            },
+          },
+        };
+      });
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      if (getApiSessionEpoch() !== startEpoch) return;
+      set((state) => ({
+        shelfPagination: {
+          ...state.shelfPagination,
+          [shelfName]: {
+            loading: false,
+            error: 'Could not load more tracks.',
+            endReason: null,
+          },
+        },
+      }));
+    } finally {
+      if (shelfMoreControllers.get(shelfName) === ctrl) {
+        shelfMoreControllers.delete(shelfName);
+      }
+    }
+  },
+
   resetUiForIdentity: ({ resetRoute = false } = {}) => {
+    for (const ctrl of shelfMoreControllers.values()) {
+      ctrl.abort();
+    }
+    shelfMoreControllers.clear();
     if (toastTimer) {
       clearTimeout(toastTimer);
       toastTimer = null;
@@ -313,6 +406,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       shelvesData: null,
       shelvesEtag: null,
       shelvesFetchedAt: 0,
+      shelfPagination: {},
       moodTracks: [],
       isLoadingCatalog: false,
       contextMenu: null,

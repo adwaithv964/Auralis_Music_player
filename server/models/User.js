@@ -29,6 +29,7 @@ const LikedSongSchema = new mongoose.Schema({
   duration:   { type: Number, default: 0 },
   genre:      { type: String, default: "" },
   sourceType: { type: String, default: "itunes" },
+  language:   { type: String, default: "" },
   likedAt:    { type: Date,   default: Date.now },
 }, { _id: false });
 
@@ -65,6 +66,7 @@ const UserSchema = new mongoose.Schema({
     savedTrackIds:    [String],
     importedTrackIds: [String],
     externalTrackIds: [String],
+    excludedTrackIds: [String],
     recentlyAdded:    [{ id: String, source: String, at: Number }],
   },
 

@@ -30,8 +30,11 @@ interface QueuedEvent {
 
 const MAX_BATCH = 8;
 const FLUSH_DELAY_MS = 3000;
+const PLAY_EVENT_DEDUP_MS = 8000;
+const LIKE_EVENT_DEDUP_MS = 800;
 
 const queue: QueuedEvent[] = [];
+const recentEventAt = new Map<string, number>();
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let listenersBound = false;
 
@@ -41,6 +44,7 @@ export function discardQueuedEvents(): void {
     flushTimer = null;
   }
   queue.length = 0;
+  recentEventAt.clear();
 }
 
 function ensureLifecycleListeners(): void {
@@ -112,6 +116,20 @@ export function trackPlayEvent(
   ensureLifecycleListeners();
 
   const ownerId = getApiOwnerId();
+  const now = Date.now();
+  const dedupKey = `${ownerId || 'anon'}:${track.id}:${type}`;
+  const dedupWindowMs = type === 'like' || type === 'unlike' ? LIKE_EVENT_DEDUP_MS : PLAY_EVENT_DEDUP_MS;
+  const lastTs = recentEventAt.get(dedupKey);
+  if (typeof lastTs === 'number' && now - lastTs < dedupWindowMs) {
+    return;
+  }
+  recentEventAt.set(dedupKey, now);
+  if (recentEventAt.size > 400) {
+    for (const [k, ts] of recentEventAt) {
+      if (now - ts > PLAY_EVENT_DEDUP_MS * 2) recentEventAt.delete(k);
+    }
+  }
+
   const durationSec = Math.max(0, Math.round(Number(track.duration) || 0));
   queue.push({
     ownerId,
@@ -129,7 +147,7 @@ export function trackPlayEvent(
     language: (track.language || '').toLowerCase(),
     positionSec: Math.max(0, Math.round(Number(positionSec) || 0)),
     durationSec,
-    ts: Date.now(),
+    ts: now,
   });
 
   if (queue.length >= MAX_BATCH || type === 'like' || type === 'unlike') {

@@ -6,6 +6,7 @@ import { getApiToken } from '../services/api';
 import type {
   MusicProvider,
   SearchOptions,
+  ShelfMoreOptions,
   ShelvesOptions,
   StreamResolution,
 } from './MusicProvider';
@@ -14,6 +15,7 @@ import {
   AlbumDetailsSchema,
   PlaylistDetailsSchema,
   SearchResultSchema,
+  ShelfMoreResponseSchema,
   ShelvesResponseSchema,
   StreamResolveResponseSchema,
   TrackSchema,
@@ -22,6 +24,7 @@ import {
   type AlbumDetails,
   type PlaylistDetails,
   type SearchResult,
+  type ShelfMoreResponse,
   type ShelvesResponse,
   type StreamQuality,
   type Track,
@@ -473,6 +476,31 @@ export class JioSaavnProvider implements MusicProvider {
       etag: res.headers.get('etag') || null,
       data: parsed,
     };
+  }
+
+  async shelvesMore(shelf: string, options: ShelfMoreOptions = {}): Promise<ShelfMoreResponse> {
+    const lang = (options.language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const params = new URLSearchParams({
+      lang,
+      shelf,
+      cursor: options.cursor || '2',
+    });
+    if (options.excludeIds?.length) {
+      params.set('exclude', options.excludeIds.slice(0, 120).join(','));
+    }
+    const headers: Record<string, string> = {};
+    const token = getApiToken();
+    if (token) headers.Authorization = `Bearer ${token}`;
+
+    const res = await fetch(`/api/shelves/more?${params.toString()}`, {
+      headers,
+      signal: options.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`Shelf pagination failed: ${res.status}`);
+    }
+    const raw: unknown = await res.json();
+    return ShelfMoreResponseSchema.parse(raw);
   }
 
   async lyrics(id: string, signal?: AbortSignal): Promise<string[] | null> {

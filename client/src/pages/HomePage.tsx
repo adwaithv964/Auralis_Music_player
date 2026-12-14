@@ -3,7 +3,7 @@ import { ChevronLeftIcon, ChevronRightIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackCard } from '../components/ui/TrackCard';
 import type { Track } from '../providers/schemas';
-import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore } from '../stores';
+import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore, type ShelfPaginationState } from '../stores';
 import { artThumb, cleanTrackTitle, resolveTrackArtwork } from '../utils/artwork';
 import styles from './Pages.module.css';
 
@@ -26,14 +26,32 @@ const MOODS = [
 ] as const;
 
 interface ShelfSectionProps {
+  shelfName?: string;
   title: string;
+  subtitle?: string;
   tracks: Track[];
+  hasMore?: boolean;
+  endReason?: string | null;
+  pageState?: ShelfPaginationState;
   currentTrackId?: string;
   isPlaying: boolean;
   onPlay: (track: Track) => void;
+  onLoadMore?: () => void;
 }
 
-function ShelfSection({ title, tracks, currentTrackId, isPlaying, onPlay }: ShelfSectionProps) {
+function ShelfSection({
+  shelfName,
+  title,
+  subtitle,
+  tracks,
+  hasMore = false,
+  endReason = null,
+  pageState,
+  currentTrackId,
+  isPlaying,
+  onPlay,
+  onLoadMore,
+}: ShelfSectionProps) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
 
@@ -43,10 +61,20 @@ function ShelfSection({ title, tracks, currentTrackId, isPlaying, onPlay }: Shel
     el.scrollBy({ left: dir * Math.max(320, el.clientWidth * 0.78), behavior: 'smooth' });
   };
 
+  const handleLoadMore = () => {
+    setExpanded(true);
+    onLoadMore?.();
+  };
+
+  const resolvedEndReason = pageState?.endReason || endReason;
+
   return (
-    <section className={styles.shelf} aria-label={title}>
+    <section className={styles.shelf} aria-label={title} data-shelf={shelfName || undefined}>
       <div className={styles.shelfHeader}>
-        <h2 className={styles.shelfTitle}>{title}</h2>
+        <div className={styles.shelfTitleWrap}>
+          <h2 className={styles.shelfTitle}>{title}</h2>
+          {subtitle && <p className={styles.shelfSubtitle}>{subtitle}</p>}
+        </div>
         <div className={styles.shelfControls}>
           {tracks.length > 6 && (
             <button
@@ -103,6 +131,36 @@ function ShelfSection({ title, tracks, currentTrackId, isPlaying, onPlay }: Shel
           </button>
         </div>
       )}
+
+      {(hasMore || pageState?.loading || pageState?.error || resolvedEndReason) && (
+        <div className={styles.shelfPagination}>
+          {hasMore && !pageState?.error && (
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              disabled={pageState?.loading}
+              onClick={handleLoadMore}
+            >
+              {pageState?.loading ? 'Loading more…' : `Load more ${title}`}
+            </button>
+          )}
+          {pageState?.error && (
+            <div className={styles.shelfErrorRow} role="alert">
+              <span>{pageState.error}</span>
+              <button
+                type="button"
+                className={styles.secondaryBtn}
+                onClick={handleLoadMore}
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {!hasMore && resolvedEndReason && (
+            <p className={styles.shelfEndState}>{resolvedEndReason}</p>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -114,8 +172,10 @@ export function HomePage() {
   const mood = useUiStore((s) => s.mood);
   const setMood = useUiStore((s) => s.setMood);
   const loadHomeData = useUiStore((s) => s.loadHomeData);
+  const loadMoreShelf = useUiStore((s) => s.loadMoreShelf);
   const shelvesData = useUiStore((s) => s.shelvesData);
   const shelvesFetchedAt = useUiStore((s) => s.shelvesFetchedAt);
+  const shelfPagination = useUiStore((s) => s.shelfPagination);
   const moodTracks = useUiStore((s) => s.moodTracks);
   const isLoadingCatalog = useUiStore((s) => s.isLoadingCatalog);
   const playTrackList = useUiStore((s) => s.playTrackList);
@@ -219,6 +279,13 @@ export function HomePage() {
         </nav>
       </header>
 
+      {/* Database degraded banner (honest status when history/DB unavailable) */}
+      {shelvesData?.dbOffline && (
+        <p className={styles.offlineNotice} role="status">
+          Account history is temporarily unavailable. Showing public discovery shelves.
+        </p>
+      )}
+
       {/* Mood filter chips (horizontally scrollable on narrow screens) */}
       <div className={styles.moodStrip} role="group" aria-label="Mood filter">
         {MOODS.map((m) => (
@@ -291,12 +358,18 @@ export function HomePage() {
         <>
           {activeShelves.map((shelf) => (
             <ShelfSection
-              key={shelf.name}
+              key={`${shelvesData?.language || langKey}:${shelf.name}`}
+              shelfName={shelf.name}
               title={shelf.title}
+              subtitle={shelf.subtitle}
               tracks={shelf.tracks}
+              hasMore={Boolean(shelf.hasMore)}
+              endReason={shelf.endReason ?? null}
+              pageState={shelfPagination[shelf.name]}
               currentTrackId={currentTrackId}
               isPlaying={isPlaying}
               onPlay={(t) => void playTrackList(shelf.tracks, t)}
+              onLoadMore={() => void loadMoreShelf(shelf.name, normalizedLang)}
             />
           ))}
 

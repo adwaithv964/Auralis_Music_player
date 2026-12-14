@@ -123,9 +123,8 @@ function normalizeSongItem(item, source, fetchedAt = Date.now()) {
   const language = String(item.language || mi.language || '').trim().toLowerCase();
   const playCount = Number(item.play_count ?? mi.play_count ?? 0) || 0;
   const duration = Number(mi.duration ?? item.duration ?? 0) || 0;
-  const releaseDate = String(
-    mi.release_date || item.release_date || (item.year ? `${item.year}-01-01` : ''),
-  ).trim();
+  const releaseDate = String(mi.release_date || item.release_date || '').trim();
+  const year = String(item.year || (releaseDate ? releaseDate.slice(0, 4) : '')).trim();
 
   return {
     id: `saavn-${item.id}`,
@@ -150,6 +149,7 @@ function normalizeSongItem(item, source, fetchedAt = Date.now()) {
     isFull: Boolean(streamUrl),
     playCount,
     releaseDate,
+    year,
     maxBitrate: mi['320kbps'] === 'true' || Boolean(streamUrl) ? 320 : 160,
     source,
     fetchedAt,
@@ -176,7 +176,17 @@ async function fetchAlbumSongs(albumId, language = 'malayalam', source = 'jiosaa
   const url = `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${encodeURIComponent(albumId)}&_format=json&_marker=0&api_version=4`;
   const data = await fetchSaavnQueued(url, { language });
   if (!data || !Array.isArray(data.list)) return { album: null, songs: [] };
-  const songs = data.list.map((x) => normalizeSongItem(x, source, fetchedAt)).filter(Boolean);
+  const albumReleaseDate = String(data.more_info?.release_date || data.release_date || '').trim();
+  const songs = data.list
+    .map((x) => {
+      const normalized = normalizeSongItem(x, source, fetchedAt);
+      if (normalized && !normalized.releaseDate && albumReleaseDate) {
+        normalized.releaseDate = albumReleaseDate;
+        normalized.year = normalized.year || albumReleaseDate.slice(0, 4);
+      }
+      return normalized;
+    })
+    .filter(Boolean);
   const album = {
     id: String(data.id || albumId),
     title: decodeHtmlEntities(data.title || '').trim(),
@@ -188,7 +198,7 @@ async function fetchAlbumSongs(albumId, language = 'malayalam', source = 'jiosaa
     ).trim(),
     artworkUrl: upgradeImage(data.image || songs[0]?.artworkUrl || ''),
     language: String(data.language || songs[0]?.language || '').trim().toLowerCase(),
-    releaseDate: String(data.more_info?.release_date || data.release_date || songs[0]?.releaseDate || ''),
+    releaseDate: String(albumReleaseDate || songs[0]?.releaseDate || ''),
     year: String(data.year || ''),
     songCount: songs.length,
     source,
@@ -197,14 +207,15 @@ async function fetchAlbumSongs(albumId, language = 'malayalam', source = 'jiosaa
   return { album, songs };
 }
 
-async function fetchNewReleases(language = 'malayalam', launchData = null) {
+async function fetchNewReleasesPage(language = 'malayalam', page = 1, launchData = null) {
+  const safePage = Math.max(1, Math.floor(Number(page) || 1));
   const fetchedAt = Date.now();
-  const url = `https://www.jiosaavn.com/api.php?__call=content.getAlbums&api_version=4&_format=json&_marker=0&ctx=web6dot0&n=20&p=1`;
+  const url = `https://www.jiosaavn.com/api.php?__call=content.getAlbums&api_version=4&_format=json&_marker=0&ctx=web6dot0&n=20&p=${safePage}`;
   const data = await fetchSaavnQueued(url, { language });
-  const rawList = [
-    ...(Array.isArray(data?.data) ? data.data : []),
-    ...(Array.isArray(launchData?.new_albums) ? launchData.new_albums : []),
-  ];
+  const pageItems = Array.isArray(data?.data) ? data.data : [];
+  const rawList = safePage === 1 && Array.isArray(launchData?.new_albums)
+    ? [...pageItems, ...launchData.new_albums]
+    : pageItems;
 
   const songs = [];
   const albums = [];
@@ -251,7 +262,13 @@ async function fetchNewReleases(language = 'malayalam', launchData = null) {
     }
   }
 
-  return { songs, albums };
+  const lastPage = data ? Boolean(data.last_page) || pageItems.length === 0 : true;
+  const hasMore = Boolean(data && !lastPage && pageItems.length > 0);
+  return { songs, albums, page: safePage, lastPage, hasMore };
+}
+
+async function fetchNewReleases(language = 'malayalam', launchData = null) {
+  return fetchNewReleasesPage(language, 1, launchData);
 }
 
 async function fetchChartSongs(language = 'malayalam', launchData = null) {
@@ -389,6 +406,7 @@ module.exports = {
   fetchTrendingSongs,
   fetchAlbumSongs,
   fetchNewReleases,
+  fetchNewReleasesPage,
   fetchChartSongs,
   fetchArtistTopSongs,
   searchArtistByName,

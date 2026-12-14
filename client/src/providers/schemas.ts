@@ -139,8 +139,14 @@ export type TrendingResponse = z.infer<typeof TrendingResponseSchema>;
 export const DiscoveryShelfSchema = z.object({
   name: z.string(),
   title: z.string(),
+  subtitle: z.string().optional(),
+  isPersonalized: z.boolean().optional(),
+  isFallback: z.boolean().optional(),
   tracks: z.array(TrackSchema).default([]),
   ttlMs: z.number().optional(),
+  hasMore: z.boolean().optional(),
+  nextCursor: z.string().nullable().optional(),
+  endReason: z.string().nullable().optional(),
 });
 
 export type DiscoveryShelf = z.infer<typeof DiscoveryShelfSchema>;
@@ -176,6 +182,8 @@ export const ShelvesResponseSchema = z.object({
   updatedAt: z.number(),
   fetchedAt: z.number(),
   ttlSec: z.number().default(900),
+  personalized: z.boolean().optional(),
+  dbOffline: z.boolean().optional(),
   excludedByLanguageCount: z.number().default(0),
   shelves: z.array(DiscoveryShelfSchema).default([]),
   popularArtists: z.array(DiscoveryArtistSchema).default([]),
@@ -183,6 +191,18 @@ export const ShelvesResponseSchema = z.object({
 });
 
 export type ShelvesResponse = z.infer<typeof ShelvesResponseSchema>;
+
+export const ShelfMoreResponseSchema = z.object({
+  shelf: z.string(),
+  language: z.string(),
+  items: z.array(TrackSchema).default([]),
+  nextCursor: z.string().nullable().default(null),
+  hasMore: z.boolean().default(false),
+  endReason: z.string().nullable().optional(),
+  dbOffline: z.boolean().optional(),
+});
+
+export type ShelfMoreResponse = z.infer<typeof ShelfMoreResponseSchema>;
 
 export const AlbumDetailsSchema = z.object({
   id: z.string(),
