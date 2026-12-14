@@ -39,15 +39,19 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
     tracks: [],
   });
 
-  const albumName = albumId.trim();
-  const albumKey = albumName.toLowerCase();
-  const loading = Boolean(albumName) && albumFetch.key !== albumKey;
+  const isAlbumId = albumId.startsWith('saavn-alb-');
+  const rawAlbumId = isAlbumId ? albumId.slice('saavn-alb-'.length) : '';
+  const [resolvedTitle, setResolvedTitle] = useState<string>('');
+  const albumName = isAlbumId ? (resolvedTitle || 'Album') : albumId.trim();
+  const albumKey = (isAlbumId ? albumId : albumName).toLowerCase();
+  const loading = Boolean(albumId.trim()) && albumFetch.key !== albumKey;
   const remoteTracks = useMemo(
     () => (albumFetch.key === albumKey ? albumFetch.tracks : []),
     [albumFetch, albumKey],
   );
 
   const knownTracks = useMemo(() => {
+    if (isAlbumId) return [];
     const merged = [...externalTracks, ...likedSongs, ...playHistory, ...localTracks];
     const seen = new Set<string>();
     return merged.filter((t) => {
@@ -55,27 +59,41 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
       seen.add(t.id);
       return t.album?.trim().toLowerCase() === albumKey;
     });
-  }, [externalTracks, likedSongs, playHistory, localTracks, albumKey]);
+  }, [isAlbumId, externalTracks, likedSongs, playHistory, localTracks, albumKey]);
 
   useEffect(() => {
-    if (!albumName) return;
+    const clean = albumId.trim();
+    if (!clean) return;
     const ctrl = new AbortController();
-    musicProvider
-      .search(albumName, { limit: 25, signal: ctrl.signal })
-      .then((res) => {
-        const filtered = res.tracks.filter(
-          (t) => t.album?.trim().toLowerCase() === albumKey,
-        );
-        setAlbumFetch({
-          key: albumKey,
-          tracks: filtered.length > 0 ? filtered : res.tracks.slice(0, 10),
+    if (isAlbumId && rawAlbumId) {
+      musicProvider
+        .album(rawAlbumId, ctrl.signal)
+        .then((res) => {
+          if (ctrl.signal.aborted) return;
+          if (res?.title) setResolvedTitle(res.title);
+          setAlbumFetch({ key: albumKey, tracks: res?.tracks ?? [] });
+        })
+        .catch(() => {
+          if (!ctrl.signal.aborted) setAlbumFetch({ key: albumKey, tracks: [] });
         });
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setAlbumFetch({ key: albumKey, tracks: [] });
-      });
+    } else {
+      musicProvider
+        .search(clean, { limit: 25, signal: ctrl.signal })
+        .then((res) => {
+          const filtered = res.tracks.filter(
+            (t) => t.album?.trim().toLowerCase() === albumKey,
+          );
+          setAlbumFetch({
+            key: albumKey,
+            tracks: filtered.length > 0 ? filtered : res.tracks.slice(0, 10),
+          });
+        })
+        .catch(() => {
+          if (!ctrl.signal.aborted) setAlbumFetch({ key: albumKey, tracks: [] });
+        });
+    }
     return () => ctrl.abort();
-  }, [albumName, albumKey]);
+  }, [albumId, albumKey, isAlbumId, rawAlbumId]);
 
   const tracks = useMemo(() => {
     const seen = new Set<string>();

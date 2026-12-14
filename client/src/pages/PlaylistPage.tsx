@@ -1,7 +1,9 @@
-import { useMemo, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { HeartIcon, PlayIcon, ShuffleIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
+import { musicProvider } from '../providers/jiosaavn';
+import type { PlaylistDetails } from '../providers/schemas';
 import { api } from '../services/api';
 import { useLibraryStore, usePlayerStore, useQueueStore, useUiStore } from '../stores';
 import { artLarge } from '../utils/artwork';
@@ -28,15 +30,53 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
   const isLiked = playlistId === 'liked';
+  const isExternalPl = playlistId.startsWith('saavn-pl-');
+  const [remotePlaylist, setRemotePlaylist] = useState<{ id: string; data: PlaylistDetails | null }>({
+    id: '',
+    data: null,
+  });
+
+  useEffect(() => {
+    if (!isExternalPl) return;
+    const ctrl = new AbortController();
+    void musicProvider
+      .playlist(playlistId, ctrl.signal)
+      .then((res) => {
+        if (!ctrl.signal.aborted) setRemotePlaylist({ id: playlistId, data: res });
+      })
+      .catch(() => {
+        if (!ctrl.signal.aborted) setRemotePlaylist({ id: playlistId, data: null });
+      });
+    return () => ctrl.abort();
+  }, [isExternalPl, playlistId]);
+
   const playlist = useMemo(
-    () => (isLiked ? null : playlists.find((p) => p.id === playlistId) ?? null),
-    [isLiked, playlists, playlistId],
+    () =>
+      isLiked
+        ? null
+        : isExternalPl
+          ? (remotePlaylist.id === playlistId ? remotePlaylist.data : null)
+          : playlists.find((p) => p.id === playlistId) ?? null,
+    [isLiked, isExternalPl, remotePlaylist, playlists, playlistId],
   );
 
+  const loadingExternal = isExternalPl && remotePlaylist.id !== playlistId;
   const tracks = isLiked ? likedSongs : playlist?.tracks ?? [];
-  const title = isLiked ? 'Liked Songs' : playlist?.name ?? 'Playlist';
+  const title = isLiked ? 'Liked Songs' : playlist?.name ?? (loadingExternal ? 'Loading playlist...' : 'Playlist');
   const coverUrl = isLiked ? likedSongs[0]?.artworkUrl : playlist?.coverUrl || playlist?.tracks[0]?.artworkUrl;
   const headerTint = useHeaderTint(coverUrl);
+
+  if (loadingExternal) {
+    return (
+      <div className={styles.page}>
+        <div className={styles.skeletonList} aria-label="Loading playlist">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <div key={i} className={styles.skeletonRow} />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   if (!isLiked && !playlist) {
     return (
@@ -136,7 +176,7 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
               <ShuffleIcon size={16} />
               <span>Shuffle</span>
             </button>
-            {!isLiked && (
+            {!isLiked && !isExternalPl && (
               <>
                 <button type="button" className={styles.secondaryBtn} onClick={() => void handleRename()}>
                   Rename

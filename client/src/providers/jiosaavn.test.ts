@@ -102,4 +102,49 @@ describe('JioSaavnProvider', () => {
     expect(res.url).toBe('https://aac.saavncdn.com/202/xyz_96.mp4');
     expect(res.quality).toBe('96');
   });
+
+  it('validates aggregated /api/search responses with zod and caches per query+language', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        query: 'kathirunnu',
+        language: 'malayalam',
+        anyLanguage: false,
+        types: ['songs', 'artists', 'albums', 'playlists'],
+        topResult: {
+          type: 'song',
+          id: 'saavn-1',
+          title: 'Kaathirunnu',
+          subtitle: 'Shreya Ghoshal',
+          artworkUrl: '',
+        },
+        songs: [
+          {
+            id: 'saavn-1',
+            title: 'Kaathirunnu',
+            artist: 'Shreya Ghoshal',
+            album: 'Ennu Ninte Moideen',
+            duration: 290,
+            language: 'malayalam',
+            sourceType: 'saavn',
+          },
+        ],
+        artists: [],
+        albums: [],
+        playlists: [],
+        hiddenByLanguageCount: 2,
+        suggestions: [],
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new JioSaavnProvider();
+    const first = await provider.searchAll('kathirunnu', { language: 'Malayalam' });
+    const second = await provider.searchAll('kathirunnu', { language: 'Malayalam' });
+
+    expect(first.songs).toHaveLength(1);
+    expect(first.hiddenByLanguageCount).toBe(2);
+    expect(second.topResult?.title).toBe('Kaathirunnu');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

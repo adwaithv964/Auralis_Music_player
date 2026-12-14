@@ -42,6 +42,70 @@ export const SearchResultSchema = z.object({
 
 export type SearchResult = z.infer<typeof SearchResultSchema>;
 
+export const SearchArtistSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  artworkUrl: z.string().default(''),
+  followerCount: z.number().optional(),
+  language: z.string().default(''),
+  languages: z.array(z.string()).optional(),
+});
+
+export type SearchArtist = z.infer<typeof SearchArtistSchema>;
+
+export const SearchAlbumSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  artist: z.string().default(''),
+  artworkUrl: z.string().default(''),
+  language: z.string().default(''),
+  year: z.string().optional(),
+  songCount: z.number().optional(),
+});
+
+export type SearchAlbum = z.infer<typeof SearchAlbumSchema>;
+
+export const SearchPlaylistSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  subtitle: z.string().default('Playlist'),
+  artworkUrl: z.string().default(''),
+  language: z.string().default(''),
+  songCount: z.number().optional(),
+});
+
+export type SearchPlaylist = z.infer<typeof SearchPlaylistSchema>;
+
+export const SearchTopResultSchema = z.object({
+  type: z.enum(['song', 'artist', 'album']),
+  id: z.string(),
+  title: z.string(),
+  subtitle: z.string().default(''),
+  artworkUrl: z.string().default(''),
+  item: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type SearchTopResult = z.infer<typeof SearchTopResultSchema>;
+
+export const AggregatedSearchResultSchema = z.object({
+  query: z.string().default(''),
+  language: z.string().default('malayalam'),
+  anyLanguage: z.boolean().default(false),
+  types: z.array(z.string()).default(['songs', 'artists', 'albums', 'playlists']),
+  topResult: SearchTopResultSchema.nullable().default(null),
+  songs: z.array(TrackSchema).default([]),
+  artists: z.array(SearchArtistSchema).default([]),
+  albums: z.array(SearchAlbumSchema).default([]),
+  playlists: z.array(SearchPlaylistSchema).default([]),
+  hiddenByLanguageCount: z.number().default(0),
+  suggestions: z.array(z.string()).default([]),
+  cached: z.boolean().optional(),
+  partial: z.boolean().optional(),
+  durationMs: z.number().optional(),
+});
+
+export type AggregatedSearchResult = z.infer<typeof AggregatedSearchResultSchema>;
+
 export const StreamResolveResponseSchema = z.object({
   streamUrl: z.string().min(1),
   contentType: z.string().default('audio/mp4'),

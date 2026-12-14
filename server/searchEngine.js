@@ -404,7 +404,7 @@ const INDIA_GATEWAY_URL = process.env.SAAVN_GATEWAY_URL || 'https://auralis-musi
  * it routes requests through the Vercel India Gateway (deployed in Mumbai 'bom1').
  * In local development, or if the gateway is unavailable, it queries JioSaavn directly.
  */
-async function fetchJioSaavnJson(targetUrl) {
+async function fetchJioSaavnJson(targetUrl, timeoutMs = 7500) {
   if (!targetUrl) return null;
   const isCloud = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
 
@@ -412,7 +412,7 @@ async function fetchJioSaavnJson(targetUrl) {
   if (isCloud && INDIA_GATEWAY_URL) {
     try {
       const gUrl = `${INDIA_GATEWAY_URL}?url=${encodeURIComponent(targetUrl)}`;
-      const resp = await fetch(gUrl, { signal: AbortSignal.timeout(6500) });
+      const resp = await fetch(gUrl, { signal: AbortSignal.timeout(Math.min(6500, timeoutMs)) });
       if (resp.ok) {
         const text = await resp.text();
         const parsed = parseJioJson(text);
@@ -429,7 +429,7 @@ async function fetchJioSaavnJson(targetUrl) {
         Accept: 'application/json, text/plain, */*',
         Cookie: 'geo=IN',
       },
-      signal: AbortSignal.timeout(7500),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!resp.ok) return null;
     const text = await resp.text();
@@ -677,6 +677,7 @@ module.exports = {
   verifyTrackMatch,
   searchYouTubeVerified,
   decryptSaavnUrl,
+  fetchJioSaavnJson,
   searchSaavnTracks,
   resolveVerifiedAudioStream,
 };

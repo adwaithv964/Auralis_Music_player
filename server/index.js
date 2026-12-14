@@ -47,6 +47,7 @@ const {
   searchSaavnTracks,
   resolveVerifiedAudioStream,
 } = require('./searchEngine');
+const { searchAll } = require('./search');
 const { findBestMusicVideo } = require('./videoCompanionService');
 const jwt        = require('jsonwebtoken');
 const bcrypt     = require('bcryptjs');
@@ -1224,6 +1225,18 @@ app.get("/api/stream", wrap(async (req, res) => {
   const reader = upstream.body.getReader();
   const pump = async () => { while (true) { const { done, value } = await reader.read(); if (done) break; const ok2 = res.write(value); if (!ok2) await new Promise(r => res.once("drain", r)); } res.end(); };
   pump().catch(() => { try { res.end(); } catch (_) {} });
+}));
+
+// "?"? Aggregated Search (v3) "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
+app.get("/api/search", wrap(async (req, res) => {
+  const q     = String(req.query.q || "").trim();
+  const lang  = String(req.query.lang || "malayalam").trim();
+  const types = String(req.query.types || "songs,artists,albums,playlists").trim();
+  const tile  = String(req.query.tile || "").trim();
+  const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 40));
+
+  const payload = await searchAll({ q, lang, types, tile, limit });
+  res.json(payload);
 }));
 
 // "?"? Main Search "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?

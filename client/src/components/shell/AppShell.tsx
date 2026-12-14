@@ -205,7 +205,13 @@ export function AppShell() {
         }
       } else if (e.key === '/') {
         e.preventDefault();
-        navigate({ page: 'search' });
+        if (useUiStore.getState().route.page !== 'search') {
+          navigate({ page: 'search' });
+        }
+        window.setTimeout(() => {
+          const input = document.querySelector<HTMLInputElement>('main input[type="search"]');
+          input?.focus();
+        }, 20);
       } else if (e.key === 'ArrowRight' && e.shiftKey) {
         e.preventDefault();
         void auralisEngine.next();

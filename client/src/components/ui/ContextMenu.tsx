@@ -92,6 +92,20 @@ export function ContextMenu() {
           Go to album
         </button>
       )}
+      {track.artist && (
+        <button
+          type="button"
+          className={styles.menuItem}
+          role="menuitem"
+          onClick={() => {
+            const primary = track.artist.split(/[,&]/)[0]?.trim();
+            if (primary) navigate({ page: 'artist', id: primary });
+            close();
+          }}
+        >
+          Go to artist
+        </button>
+      )}
       <button
         type="button"
         className={styles.menuItem}

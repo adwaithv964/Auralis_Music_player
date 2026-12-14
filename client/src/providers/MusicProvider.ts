@@ -1,4 +1,5 @@
 import type {
+  AggregatedSearchResult,
   AlbumDetails,
   PlaylistDetails,
   SearchResult,
@@ -12,6 +13,8 @@ export interface SearchOptions {
   mood?: string;
   page?: number;
   limit?: number;
+  types?: string;
+  tile?: string;
   signal?: AbortSignal;
 }
 
@@ -25,6 +28,7 @@ export interface StreamResolution {
 export interface MusicProvider {
   readonly name: string;
   search(query: string, options?: SearchOptions): Promise<SearchResult>;
+  searchAll?(query: string, options?: SearchOptions): Promise<AggregatedSearchResult>;
   song(id: string, hint?: Partial<Track>, signal?: AbortSignal): Promise<Track | null>;
   streamUrl(
     id: string,

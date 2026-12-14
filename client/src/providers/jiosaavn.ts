@@ -8,12 +8,14 @@ import type {
   StreamResolution,
 } from './MusicProvider';
 import {
+  AggregatedSearchResultSchema,
   AlbumDetailsSchema,
   PlaylistDetailsSchema,
   SearchResultSchema,
   StreamResolveResponseSchema,
   TrackSchema,
   TrendingResponseSchema,
+  type AggregatedSearchResult,
   type AlbumDetails,
   type PlaylistDetails,
   type SearchResult,
@@ -164,6 +166,46 @@ export class JioSaavnProvider implements MusicProvider {
     }
 
     return this.swr(cacheKey, SEARCH_TTL_MS, fetchSearch);
+  }
+
+  async searchAll(query: string, options: SearchOptions = {}): Promise<AggregatedSearchResult> {
+    const {
+      language = 'malayalam',
+      types = 'songs,artists,albums,playlists',
+      tile = '',
+      limit = 40,
+      signal,
+    } = options;
+    const trimmed = query.trim();
+    const normLang = language.trim().toLowerCase() || 'malayalam';
+    const cacheKey = `searchAll:${normLang}:${types}:${tile}:${limit}:${trimmed.toLowerCase()}`;
+
+    const fetchAgg = async (): Promise<AggregatedSearchResult> => {
+      const params = new URLSearchParams({
+        q: trimmed,
+        lang: normLang,
+        types,
+        limit: String(limit),
+        ...(tile ? { tile } : {}),
+      });
+      const res = await fetch(`/api/search?${params.toString()}`, { signal });
+      if (!res.ok) {
+        throw new Error(`Search failed: ${res.status}`);
+      }
+      const raw: unknown = await res.json();
+      return AggregatedSearchResultSchema.parse(raw);
+    };
+
+    if (signal) {
+      const mem = this.memCache.get(cacheKey);
+      if (mem && !mem.isStale) return mem.value as AggregatedSearchResult;
+      const result = await fetchAgg();
+      this.memCache.set(cacheKey, result, SEARCH_TTL_MS);
+      void setMetadataCache(cacheKey, result, SEARCH_TTL_MS);
+      return result;
+    }
+
+    return this.swr(cacheKey, SEARCH_TTL_MS, fetchAgg);
   }
 
   async song(id: string, hint?: Partial<Track>, signal?: AbortSignal): Promise<Track | null> {
@@ -430,6 +472,53 @@ export function createDebouncedSearch(provider: MusicProvider = musicProvider, d
         activeController = controller;
         try {
           const result = await provider.search(query, { ...options, signal: controller.signal });
+          if (activeController === controller) activeController = null;
+          resolve(result);
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'AbortError') {
+            return;
+          }
+          reject(err);
+        }
+      }, delayMs);
+    });
+  };
+
+  return { run, cancel };
+}
+
+/**
+ * 200 ms debounced aggregated search helper (/api/search) with AbortController cancellation.
+ */
+export function createDebouncedAggregatedSearch(
+  provider: JioSaavnProvider = musicProvider as JioSaavnProvider,
+  delayMs = 200,
+) {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let activeController: AbortController | null = null;
+
+  const cancel = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (activeController) {
+      activeController.abort();
+      activeController = null;
+    }
+  };
+
+  const run = (
+    query: string,
+    options: Omit<SearchOptions, 'signal'> = {},
+  ): Promise<AggregatedSearchResult> => {
+    cancel();
+    return new Promise((resolve, reject) => {
+      timer = setTimeout(async () => {
+        const controller = new AbortController();
+        activeController = controller;
+        try {
+          const result = await provider.searchAll(query, { ...options, signal: controller.signal });
           if (activeController === controller) activeController = null;
           resolve(result);
         } catch (err) {
