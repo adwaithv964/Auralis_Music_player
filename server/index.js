@@ -133,9 +133,19 @@ app.get("/api/probe", async (req, res) => {
 app.get(["/readyz", "/api/readyz"], (req, res) => {
   const isDbConnected = mongoose.connection.readyState === 1;
   if (isDbConnected) {
-    return res.status(200).json({ status: "ok", db: "connected", timestamp: new Date().toISOString() });
+    return res.status(200).json({
+      status: "ok",
+      db: "connected",
+      dbMode: dbConnectionMode,
+      timestamp: new Date().toISOString(),
+    });
   }
-  return res.status(503).json({ status: "degraded", db: "disconnected", timestamp: new Date().toISOString() });
+  return res.status(503).json({
+    status: "degraded",
+    db: "disconnected",
+    dbMode: dbConnectionMode,
+    timestamp: new Date().toISOString(),
+  });
 });
 
 // "?"? Global 55-second request timeout (prevents Vite 502 on slow resolvers) "?
@@ -2089,6 +2099,7 @@ server.headersTimeout   = 66000;
 
 // ── Robust MongoDB Connection with Dev Local Fallback ─────────────────────────
 let retryTimer = null;
+let dbConnectionMode = 'disconnected';
 
 async function attemptMongoConnect() {
   const isCloudUri = mongoURI.startsWith('mongodb+srv://') || (!mongoURI.includes('127.0.0.1') && !mongoURI.includes('localhost'));
@@ -2097,6 +2108,7 @@ async function attemptMongoConnect() {
   try {
     console.log(`[MongoDB] Connecting to ${mongoURI.replace(/\/\/.*@/, '//***@')} ...`);
     await mongoose.connect(mongoURI, { serverSelectionTimeoutMS: 5000 });
+    dbConnectionMode = 'primary';
     console.log('[MongoDB] Connected successfully');
     if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
   } catch (err) {
@@ -2111,6 +2123,7 @@ async function attemptMongoConnect() {
       console.warn(`[MongoDB] Attempting local fallback at ${localFallback} ...`);
       try {
         await mongoose.connect(localFallback, { serverSelectionTimeoutMS: 3000 });
+        dbConnectionMode = 'local-fallback';
         console.log('[MongoDB] Connected to local MongoDB fallback successfully!');
         if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
         return;
@@ -2119,6 +2132,7 @@ async function attemptMongoConnect() {
       }
     }
 
+    dbConnectionMode = 'disconnected';
     if (!retryTimer) {
       retryTimer = setInterval(attemptMongoConnect, 20000);
     }

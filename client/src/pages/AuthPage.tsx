@@ -13,6 +13,7 @@ export function AuthPage() {
   const [isOffline, setIsOffline] = useState(
     () => typeof navigator !== 'undefined' && !navigator.onLine,
   );
+  const [dbMode, setDbMode] = useState<'primary' | 'local-fallback' | 'disconnected' | null>(null);
 
   useEffect(() => {
     const onOffline = () => setIsOffline(true);
@@ -24,6 +25,22 @@ export function AuthPage() {
       window.removeEventListener('online', onOnline);
     };
   }, []);
+
+  useEffect(() => {
+    if (isOffline) return;
+    const ctrl = new AbortController();
+    fetch('/api/readyz', { signal: ctrl.signal })
+      .then((res) => (res.ok || res.status === 503 ? res.json() : null))
+      .then((data: { dbMode?: 'primary' | 'local-fallback' | 'disconnected' } | null) => {
+        if (!ctrl.signal.aborted && data?.dbMode) {
+          setDbMode(data.dbMode);
+        }
+      })
+      .catch(() => {
+        // non-fatal readiness probe
+      });
+    return () => ctrl.abort();
+  }, [isOffline]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -69,6 +86,24 @@ export function AuthPage() {
             }}
           >
             Offline — cached shell loaded. Reconnect to sign in or stream music.
+          </div>
+        )}
+
+        {!isOffline && dbMode === 'local-fallback' && (
+          <div
+            data-testid="local-db-banner"
+            role="status"
+            style={{
+              padding: '10px 12px',
+              borderRadius: 8,
+              border: '1px solid var(--border-strong)',
+              background: 'var(--bg-base)',
+              color: 'var(--text-secondary)',
+              fontSize: 13,
+              lineHeight: 1.45,
+            }}
+          >
+            Local dev database active: MongoDB Atlas could not be reached from this IP/VPN (check Atlas Network Access). Cloud accounts are unavailable here; create or use a local dev account.
           </div>
         )}
 

@@ -1,0 +1,209 @@
+.statusBox {
+  padding: 16px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-elevated);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
+.videoSheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+}
+
+.videoSheet,
+.videoSheet * {
+  min-width: 0;
+}
+
+.controlsCol {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.controlsCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-hairline);
+}
+
+.scrubberRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.timeText {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  min-width: 36px;
+  font-variant-numeric: tabular-nums;
+}
+
+.timeRight {
+  text-align: right;
+}
+
+.range {
+  flex: 1;
+  accent-color: var(--accent);
+  min-height: 28px;
+  cursor: pointer;
+}
+
+.transportRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.transportGroup {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.skipBtn {
+  min-height: 44px;
+  min-width: 48px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.playBtn {
+  min-height: 44px;
+  min-width: 44px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.theaterBtn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.syncToggleRow {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 4px;
+  border: none;
+  border-top: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.syncExpand {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.syncBtns {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nudgeBtn {
+  min-height: 44px;
+  min-width: 48px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.notice {
+  font-size: var(--text-xs);
+  color: var(--accent);
+}
+
+.creditsLine {
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.creditsChannel {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.hiddenSkeleton {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: #000;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.debugOverlay {
+  padding: 10px;
+  border-radius: 8px;
+  background: #111;
+  border: 1px solid var(--border-strong);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #e6dfd5;
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .videoSheet {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 14px;
+    align-items: center;
+  }
+}

@@ -5,9 +5,16 @@
   background: linear-gradient(180deg, var(--now-tint) 0%, var(--bg-base) 68%);
   display: flex;
   flex-direction: column;
-  padding: env(safe-area-inset-top, 12px) var(--space-5) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  padding: max(12px, env(safe-area-inset-top, 12px)) max(var(--space-4), env(safe-area-inset-right, var(--space-4))) calc(var(--space-5) + env(safe-area-inset-bottom, 0px)) max(var(--space-4), env(safe-area-inset-left, var(--space-4)));
   overflow-y: auto;
-  transition: transform var(--motion-base) var(--ease-out), opacity var(--motion-base) var(--ease-out);
+  overflow-x: hidden;
+}
+
+.sheet[data-theater-active="true"] {
+  transform: none;
+  filter: none;
+  contain: none;
+  transition: none;
 }
 
 .topBar {
@@ -40,7 +47,7 @@
 }
 
 .tab {
-  min-height: 36px;
+  min-height: 40px;
   padding: 0 14px;
   border: none;
   border-radius: var(--radius-pill);
@@ -61,12 +68,41 @@
   flex: 1;
   max-width: 480px;
   width: 100%;
+  min-width: 0;
   margin: auto;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: var(--space-5);
-  padding: var(--space-4) 0;
+  gap: var(--space-4);
+  padding: var(--space-3) 0;
+}
+
+@media (max-width: 360px) {
+  .sheet {
+    padding-left: max(10px, env(safe-area-inset-left, 10px));
+    padding-right: max(10px, env(safe-area-inset-right, 10px));
+  }
+
+  .tab {
+    padding: 0 10px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  .sheet {
+    padding-top: max(6px, env(safe-area-inset-top, 6px));
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 8px));
+  }
+
+  .topBar {
+    min-height: 40px;
+  }
+
+  .center[data-video-active="true"] {
+    max-width: 100%;
+    padding: 4px 0;
+    gap: var(--space-2);
+  }
 }
 
 .sleeve {

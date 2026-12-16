@@ -63,6 +63,7 @@ export function NowPlayingOverlay() {
   const setFullscreenNowOpen = useUiStore((s) => s.setFullscreenNowOpen);
   const setSoundSheetOpen = useUiStore((s) => s.setSoundSheetOpen);
   const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const showToast = useUiStore((s) => s.showToast);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
@@ -78,6 +79,8 @@ export function NowPlayingOverlay() {
   const activeProfile = useSettingsStore((s) => s.dsp.activeProfile);
 
   const [tab, setTab] = useState<'art' | 'video' | 'queue'>('art');
+  const [videoTheater, setVideoTheater] = useState(false);
+  const [noMatchTrackId, setNoMatchTrackId] = useState<string>('');
   const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
     trackId: '',
     lines: null,
@@ -106,6 +109,7 @@ export function NowPlayingOverlay() {
   if (!isOpen || !currentTrack) return null;
 
   const close = () => {
+    setVideoTheater(false);
     setMobileNowOpen(false);
     setFullscreenNowOpen(false);
   };
@@ -120,6 +124,7 @@ export function NowPlayingOverlay() {
   return (
     <div
       className={styles.sheet}
+      data-theater-active={tab === 'video' && videoTheater ? 'true' : undefined}
       role="dialog"
       aria-modal="true"
       aria-label="Now Playing"
@@ -128,7 +133,7 @@ export function NowPlayingOverlay() {
       }}
       onTouchEnd={(e) => {
         const endY = e.changedTouches[0]?.clientY ?? null;
-        if (touchStartY.current !== null && endY !== null && endY - touchStartY.current > 90) {
+        if (!videoTheater && touchStartY.current !== null && endY !== null && endY - touchStartY.current > 90) {
           close();
         }
         touchStartY.current = null;
@@ -142,13 +147,18 @@ export function NowPlayingOverlay() {
         <div className={styles.tabs}>
           <button
             type="button"
+            data-testid="tab-song"
             className={`${styles.tab}${tab === 'art' ? ` ${styles.tabActive}` : ''}`}
-            onClick={() => setTab('art')}
+            onClick={() => {
+              setVideoTheater(false);
+              setTab('art');
+            }}
           >
             Song
           </button>
           <button
             type="button"
+            data-testid="tab-video"
             className={`${styles.tab}${tab === 'video' ? ` ${styles.tabActive}` : ''}`}
             onClick={() => setTab('video')}
           >
@@ -156,8 +166,12 @@ export function NowPlayingOverlay() {
           </button>
           <button
             type="button"
+            data-testid="tab-queue"
             className={`${styles.tab}${tab === 'queue' ? ` ${styles.tabActive}` : ''}`}
-            onClick={() => setTab('queue')}
+            onClick={() => {
+              setVideoTheater(false);
+              setTab('queue');
+            }}
           >
             Queue
           </button>
@@ -168,11 +182,24 @@ export function NowPlayingOverlay() {
         </span>
       </div>
 
-      <div className={styles.center}>
-        {tab === 'video' ? (
+      <div className={styles.center} data-video-active={tab === 'video' ? 'true' : undefined}>
+        {tab === 'video' && noMatchTrackId !== currentTrack.id ? (
           <Suspense fallback={<p style={{ color: 'var(--text-secondary)' }}>Loading video…</p>}>
-            <MusicVideoTab track={currentTrack} />
+            <MusicVideoTab
+              track={currentTrack}
+              onTheaterChange={setVideoTheater}
+              onNoMatch={(id) => {
+                setNoMatchTrackId(id);
+                setVideoTheater(false);
+                setTab('art');
+                showToast('Official music video unavailable for this track');
+              }}
+            />
           </Suspense>
+        ) : tab === 'video' ? (
+          <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
+            No verified official music video available for this track.
+          </p>
         ) : tab === 'queue' ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '60vh', overflowY: 'auto' }}>
             <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>

@@ -22,6 +22,20 @@ export function RightPanel() {
   const setRightPanel = useUiStore((s) => s.setRightPanel);
   const setSoundSheetOpen = useUiStore((s) => s.setSoundSheetOpen);
   const navigate = useUiStore((s) => s.navigate);
+  const mobileNowOpen = useUiStore((s) => s.mobileNowOpen);
+  const fullscreenNowOpen = useUiStore((s) => s.fullscreenNowOpen);
+
+  const [isCompactViewport, setIsCompactViewport] = useState(
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 1024px)').matches),
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(max-width: 1024px)');
+    const onChange = (e: MediaQueryListEvent) => setIsCompactViewport(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const quality = usePlayerStore((s) => s.quality);
@@ -79,7 +93,9 @@ export function RightPanel() {
     return () => ctrl.abort();
   }, [currentTrack?.id]);
 
-  if (rightPanel === 'closed') return null;
+  if (rightPanel === 'closed' || isCompactViewport) return null;
+
+  const overlayOwnsVideo = mobileNowOpen || fullscreenNowOpen;
 
   const albumKey = currentTrack?.album?.trim().toLowerCase() ?? '';
   const savedAlbumPreset = albumKey ? albumPresets[albumKey] : undefined;
@@ -139,7 +155,7 @@ export function RightPanel() {
                 )}
               </div>
 
-              {nowSubTab === 'video' && noMatchTrackId !== currentTrack.id ? (
+              {nowSubTab === 'video' && noMatchTrackId !== currentTrack.id && !overlayOwnsVideo ? (
                 <Suspense fallback={<p style={{ color: 'var(--text-secondary)' }}>Loading video…</p>}>
                   <MusicVideoTab
                     track={currentTrack}
@@ -150,6 +166,10 @@ export function RightPanel() {
                     }}
                   />
                 </Suspense>
+              ) : nowSubTab === 'video' && overlayOwnsVideo ? (
+                <p style={{ color: 'var(--text-secondary)', fontSize: 'var(--text-sm)' }}>
+                  Music video open in fullscreen view.
+                </p>
               ) : (
                 <>
                   <div className={styles.artBox}>
