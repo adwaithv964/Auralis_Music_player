@@ -19,6 +19,7 @@ import {
   NextIcon,
   PauseIcon,
   PlayIcon,
+  PlaylistPlusIcon,
   PrevIcon,
   QueueIcon,
   RepeatIcon,
@@ -65,6 +66,7 @@ export function NowPlayingOverlay() {
   const setFullscreenNowOpen = useUiStore((s) => s.setFullscreenNowOpen);
   const setSoundSheetOpen = useUiStore((s) => s.setSoundSheetOpen);
   const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const openPlaylistModal = useUiStore((s) => s.openPlaylistModal);
   const showToast = useUiStore((s) => s.showToast);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
@@ -285,15 +287,26 @@ export function NowPlayingOverlay() {
                   {currentTrack.album ? ` · ${currentTrack.album}` : ''}
                 </p>
               </div>
-              <button
-                type="button"
-                className={styles.iconBtn}
-                style={isFav ? { color: 'var(--accent)' } : undefined}
-                onClick={() => void toggleFavorite(currentTrack)}
-                aria-label={isFav ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
-              >
-                <HeartIcon size={22} filled={isFav} />
-              </button>
+              <div className={styles.metaActions}>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  style={isFav ? { color: 'var(--accent)' } : undefined}
+                  onClick={() => void toggleFavorite(currentTrack)}
+                  aria-label={isFav ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+                >
+                  <HeartIcon size={22} filled={isFav} />
+                </button>
+                <button
+                  type="button"
+                  className={styles.iconBtn}
+                  onClick={() => openPlaylistModal(currentTrack)}
+                  aria-label="Add to playlist"
+                  title="Add to playlist"
+                >
+                  <PlaylistPlusIcon size={22} />
+                </button>
+              </div>
             </div>
 
             <OverlayClock />

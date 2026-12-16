@@ -126,6 +126,14 @@ export function QueueIcon({ size = 18, ...p }: IconProps) {
   );
 }
 
+export function PlaylistPlusIcon({ size = 18, ...p }: IconProps) {
+  return (
+    <svg {...base(size)} {...p}>
+      <path d="M3 6h14M3 12h14M3 18h8M17 15v6M14 18h6" />
+    </svg>
+  );
+}
+
 export function VolumeIcon({ size = 18, muted = false, ...p }: IconProps & { muted?: boolean }) {
   return (
     <svg {...base(size)} {...p}>

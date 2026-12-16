@@ -16,6 +16,7 @@ import {
   PanelRightIcon,
   PauseIcon,
   PlayIcon,
+  PlaylistPlusIcon,
   PrevIcon,
   QueueIcon,
   RepeatIcon,
@@ -63,6 +64,7 @@ export function PlayerBar() {
 
   const favorites = useLibraryStore((s) => s.favorites);
   const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const openPlaylistModal = useUiStore((s) => s.openPlaylistModal);
   const rightPanel = useUiStore((s) => s.rightPanel);
   const toggleRightPanel = useUiStore((s) => s.toggleRightPanel);
   const setSoundSheetOpen = useUiStore((s) => s.setSoundSheetOpen);
@@ -118,6 +120,15 @@ export function PlayerBar() {
               aria-label={isFav ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
             >
               <HeartIcon size={18} filled={isFav} />
+            </button>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              onClick={() => openPlaylistModal(currentTrack)}
+              aria-label="Add to playlist"
+              title="Add to playlist"
+            >
+              <PlaylistPlusIcon size={18} />
             </button>
           </>
         ) : (

@@ -11,6 +11,7 @@ import {
   LibraryIcon,
   PauseIcon,
   PlayIcon,
+  PlaylistPlusIcon,
   SearchIcon,
 } from '../ui/Icons';
 import { TrackArtwork } from '../ui/TrackArtwork';
@@ -21,6 +22,7 @@ export function MobileNav() {
   const navigate = useUiStore((s) => s.navigate);
   const setMobileNowOpen = useUiStore((s) => s.setMobileNowOpen);
   const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const openPlaylistModal = useUiStore((s) => s.openPlaylistModal);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
@@ -72,6 +74,18 @@ export function MobileNav() {
               aria-label={isFav ? 'Unlike track' : 'Like track'}
             >
               <HeartIcon size={18} filled={isFav} />
+            </button>
+            <button
+              type="button"
+              className={styles.iconBtn}
+              onClick={(e) => {
+                e.stopPropagation();
+                openPlaylistModal(currentTrack);
+              }}
+              aria-label="Add to playlist"
+              title="Add to playlist"
+            >
+              <PlaylistPlusIcon size={18} />
             </button>
             <button
               type="button"

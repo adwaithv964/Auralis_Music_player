@@ -71,9 +71,14 @@
   gap: var(--space-4);
 }
 
+.body > * {
+  flex-shrink: 0;
+}
+
 .artBox {
   width: 100%;
   aspect-ratio: 1;
+  flex-shrink: 0;
   border-radius: var(--radius-md);
   overflow: hidden;
   background: var(--bg-surface-elevated);
