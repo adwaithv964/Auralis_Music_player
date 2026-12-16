@@ -17,6 +17,7 @@ export interface YTPlayerInstance {
   playVideo?: () => void;
   pauseVideo?: () => void;
   seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
+  loadVideoById?: (opts: { videoId: string; startSeconds?: number }) => void;
   setSize?: (width: number, height: number) => void;
   getIframe?: () => HTMLIFrameElement | null;
   getCurrentTime?: () => number;
@@ -122,7 +123,10 @@ export function VideoStage({
   const onReadyRef = useRef(onAdapterReady);
   const onDetachRef = useRef(onAdapterDetach);
   const onErrorRef = useRef(onErrorNotice);
+  const onExitTheaterRef = useRef(onExitTheater);
   const expectedPauseUntilRef = useRef(0);
+  const rotationGraceUntilRef = useRef(0);
+  const enteredFullscreenRef = useRef(false);
 
   useEffect(() => {
     getStartRef.current = getStartSeconds;
@@ -143,6 +147,91 @@ export function VideoStage({
   useEffect(() => {
     onErrorRef.current = onErrorNotice;
   }, [onErrorNotice]);
+
+  useEffect(() => {
+    onExitTheaterRef.current = onExitTheater;
+  }, [onExitTheater]);
+
+  // Mobile Theater auto-rotate: lock landscape in fullscreen on enter; unlock/rotate back to portrait on exit while keeping playback active.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+    const isMobileLike =
+      typeof window !== 'undefined' &&
+      (window.innerWidth <= 1024 || Boolean(window.matchMedia?.('(pointer: coarse)').matches));
+    const orientation =
+      typeof screen !== 'undefined'
+        ? (screen.orientation as (ScreenOrientation & { lock?: (o: string) => Promise<void> }) | undefined)
+        : undefined;
+
+    if (theater) {
+      rotationGraceUntilRef.current = Date.now() + 1500;
+      if (!isMobileLike) return;
+      let active = true;
+      void (async () => {
+        try {
+          if (stage.requestFullscreen && document.fullscreenElement !== stage) {
+            await stage.requestFullscreen();
+            if (active) enteredFullscreenRef.current = true;
+          }
+        } catch {
+          // iOS Safari / embedded contexts may disallow requestFullscreen on non-video elements
+        }
+        try {
+          if (active) await orientation?.lock?.('landscape');
+        } catch {
+          // orientation.lock requires native fullscreen or Android Chrome PWA context
+        }
+      })();
+      return () => {
+        active = false;
+      };
+    }
+
+    rotationGraceUntilRef.current = Date.now() + 1500;
+    const wasFs = enteredFullscreenRef.current;
+    enteredFullscreenRef.current = false;
+    if (!wasFs && !document.fullscreenElement) {
+      try {
+        orientation?.unlock?.();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    void (async () => {
+      try {
+        await orientation?.lock?.('portrait-primary');
+      } catch {
+        // ignore if lock unavailable
+      }
+      try {
+        orientation?.unlock?.();
+      } catch {
+        // ignore
+      }
+      try {
+        if (document.fullscreenElement) {
+          await document.exitFullscreen?.();
+        }
+      } catch {
+        // ignore
+      }
+    })();
+  }, [theater]);
+
+  useEffect(() => {
+    if (!theater) return;
+    const onFsChange = () => {
+      if (enteredFullscreenRef.current && !document.fullscreenElement) {
+        enteredFullscreenRef.current = false;
+        onExitTheaterRef.current();
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, [theater]);
 
   // Esc exits theater mode without closing the parent sheet
   useEffect(() => {
@@ -305,6 +394,7 @@ export function VideoStage({
     const stateListeners: Array<(e: { type: 'state'; state: VideoPlaybackState }) => void> = [];
     let cachedState: VideoPlaybackState = 'paused';
     let lastRawYtState = -1;
+    let retriedOnError = false;
 
     let rafFitId: number | null = null;
     const fit = () => {
@@ -432,7 +522,6 @@ export function VideoStage({
             onReadyRef.current(adapter);
 
             if (isAudioPlayingRef.current) {
-              instance.playVideo?.();
               autoplayTimer = setTimeout(() => {
                 if (cancelled || !isAudioPlayingRef.current) return;
                 const st = instance.getPlayerState?.() ?? lastRawYtState;
@@ -462,6 +551,11 @@ export function VideoStage({
               if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
                 return;
               }
+              // Keep video playing across fullscreen/orientation transitions
+              if (Date.now() <= rotationGraceUntilRef.current && isAudioPlayingRef.current) {
+                instance.playVideo?.();
+                return;
+              }
               if (Date.now() <= expectedPauseUntilRef.current || !isAudioPlayingRef.current) {
                 emitYtState('paused');
                 return;
@@ -484,10 +578,23 @@ export function VideoStage({
             }
             emitYtState(mapYtState(code));
           },
-          onError: () => {
+          onError: (ev: { data?: number }) => {
             if (cancelled) return;
+            const code = ev?.data;
+            if ((code === 5 || code === 2) && !retriedOnError && instance.loadVideoById) {
+              retriedOnError = true;
+              instance.loadVideoById({
+                videoId,
+                startSeconds: Math.max(0, Math.floor(getStartRef.current())),
+              });
+              return;
+            }
             setErrorFor(mediaKey);
-            onErrorRef.current('YouTube embed restricted on this host — continuing audio-only');
+            onErrorRef.current(
+              typeof code === 'number'
+                ? `YouTube embed unavailable on this browser (code ${code}) — continuing audio-only`
+                : 'YouTube embed restricted on this host — continuing audio-only',
+            );
           },
         },
       });
@@ -594,6 +701,16 @@ export function VideoStage({
         {hasError && (
           <div className={styles.errorOverlay} data-testid="video-embed-error">
             <span>Video embed unavailable on this browser — audio continues</span>
+            {videoId && (
+              <a
+                href={`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={styles.errorWatchLink}
+              >
+                Watch on YouTube
+              </a>
+            )}
           </div>
         )}
 

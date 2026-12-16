@@ -223,13 +223,17 @@ export function NowPlayingOverlay() {
                   cursor: 'pointer',
                 }}
               >
-                <img
-                  src={artThumb(t.artworkUrl)}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  style={{ width: 40, height: 40, borderRadius: 4, objectFit: 'cover' }}
-                />
+                {t.artworkUrl ? (
+                  <img
+                    src={artThumb(t.artworkUrl)}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: 40, height: 40, borderRadius: 4, objectFit: 'cover' }}
+                  />
+                ) : (
+                  <span style={{ width: 40, height: 40, borderRadius: 4, background: 'var(--bg-surface-elevated)', flexShrink: 0 }} />
+                )}
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span style={{ display: 'block', fontWeight: 600, fontSize: 'var(--text-sm)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {t.title}

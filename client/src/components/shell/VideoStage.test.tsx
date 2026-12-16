@@ -307,4 +307,99 @@ describe('VideoStage', () => {
     expect(onErrorNotice).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="video-embed-error"]')).not.toBeNull();
   });
+
+  it('locks landscape orientation on mobile Theater enter and unlocks back to portrait on exit without pausing', async () => {
+    const lockMock = vi.fn().mockResolvedValue(undefined);
+    const unlockMock = vi.fn();
+    const requestFsMock = vi.fn().mockImplementation(function (this: HTMLElement) {
+      Object.defineProperty(document, 'fullscreenElement', { value: this, configurable: true });
+      return Promise.resolve();
+    });
+    const exitFsMock = vi.fn().mockImplementation(() => {
+      Object.defineProperty(document, 'fullscreenElement', { value: null, configurable: true });
+      return Promise.resolve();
+    });
+
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(screen, 'orientation', {
+      value: { lock: lockMock, unlock: unlockMock },
+      configurable: true,
+    });
+    HTMLElement.prototype.requestFullscreen = requestFsMock;
+    Document.prototype.exitFullscreen = exitFsMock;
+    stageWidth = 356;
+    stageHeight = 200;
+
+    let ytEvents: Record<string, (ev?: { data?: number }) => void> = {};
+    const playMock = vi.fn();
+    window.YT = {
+      Player: class {
+        constructor(_host: HTMLElement | string, opts: Record<string, unknown>) {
+          ytEvents = (opts.events ?? {}) as Record<string, (ev?: { data?: number }) => void>;
+        }
+        mute() {}
+        playVideo() {
+          playMock();
+        }
+        pauseVideo() {}
+        seekTo() {}
+        setSize() {}
+        getCurrentTime() {
+          return 10;
+        }
+        getPlayerState() {
+          return 1;
+        }
+        destroy() {}
+      },
+    };
+
+    const props = {
+      sourceType: 'youtube' as const,
+      videoId: 'rot123',
+      posterAlt: 'Rotate Test',
+      isAudioPlaying: true,
+      getStartSeconds: () => 10,
+      onAdapterReady: () => {},
+      onAdapterDetach: () => {},
+      onTogglePlay: () => {},
+      onSkip: () => {},
+      onManualPlay: () => {},
+      onExitTheater: () => {},
+      onErrorNotice: () => {},
+    };
+
+    await act(async () => {
+      root.render(<VideoStage {...props} theater={false} />);
+    });
+    await act(async () => {
+      roCallback?.();
+      await Promise.resolve();
+    });
+    await act(async () => {
+      ytEvents.onReady?.();
+    });
+
+    await act(async () => {
+      root.render(<VideoStage {...props} theater={true} />);
+      await Promise.resolve();
+    });
+    expect(requestFsMock).toHaveBeenCalledTimes(1);
+    expect(lockMock).toHaveBeenCalledWith('landscape');
+
+    // A transition pause emitted during rotation must auto-resume video playback
+    playMock.mockClear();
+    await act(async () => {
+      ytEvents.onStateChange?.({ data: 2 });
+    });
+    expect(playMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root.render(<VideoStage {...props} theater={false} />);
+      await Promise.resolve();
+    });
+    expect(lockMock).toHaveBeenCalledWith('portrait-primary');
+    expect(unlockMock).toHaveBeenCalled();
+    expect(exitFsMock).toHaveBeenCalledTimes(1);
+  });
 });

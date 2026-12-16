@@ -191,9 +191,11 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
       controller.attach();
       controllerRef.current = controller;
 
-      // Initial startup sync to master audio clock
+      // Initial startup sync to master audio clock (preserve sub-second fractional precision)
       const targetStart = Math.max(0, auralisEngine.getCurrentTime() + offsetRef.current);
-      videoAdapter.seek(targetStart);
+      if (Math.abs(videoAdapter.getTime() - targetStart) > 0.15) {
+        videoAdapter.seek(targetStart);
+      }
       if (auralisEngine.isPlaying()) {
         videoAdapter.play();
       } else {

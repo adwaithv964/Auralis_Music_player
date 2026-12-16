@@ -244,13 +244,17 @@ export function RightPanel() {
                         style={{ cursor: 'pointer', padding: 0 }}
                         onClick={() => void auralisEngine.playTrack(nextTrack)}
                       >
-                        <img
-                          src={artThumb(nextTrack.artworkUrl)}
-                          alt=""
-                          className={styles.queueThumb}
-                          loading="lazy"
-                          decoding="async"
-                        />
+                        {nextTrack.artworkUrl ? (
+                          <img
+                            src={artThumb(nextTrack.artworkUrl)}
+                            alt=""
+                            className={styles.queueThumb}
+                            loading="lazy"
+                            decoding="async"
+                          />
+                        ) : (
+                          <div className={styles.queueThumb} />
+                        )}
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {nextTrack.title}
@@ -321,13 +325,17 @@ export function RightPanel() {
                     }}
                     onDragEnd={() => setDragIdx(null)}
                   >
-                    <img
-                      src={artThumb(t.artworkUrl)}
-                      alt=""
-                      className={styles.queueThumb}
-                      loading="lazy"
-                      decoding="async"
-                    />
+                    {t.artworkUrl ? (
+                      <img
+                        src={artThumb(t.artworkUrl)}
+                        alt=""
+                        className={styles.queueThumb}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <div className={styles.queueThumb} />
+                    )}
                     <div style={{ minWidth: 0 }} onClick={() => void auralisEngine.playTrack(t)}>
                       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {t.title}
@@ -381,13 +389,17 @@ export function RightPanel() {
                     style={{ cursor: 'pointer' }}
                     onClick={() => void auralisEngine.playTrack(t)}
                   >
-                    <img
-                      src={artThumb(t.artworkUrl)}
-                      alt=""
-                      className={styles.queueThumb}
-                      loading="lazy"
-                      decoding="async"
-                    />
+                    {t.artworkUrl ? (
+                      <img
+                        src={artThumb(t.artworkUrl)}
+                        alt=""
+                        className={styles.queueThumb}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : (
+                      <div className={styles.queueThumb} />
+                    )}
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {t.title}
