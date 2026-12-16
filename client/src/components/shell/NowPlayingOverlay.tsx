@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { auralisEngine } from '../../engine/AudioEngine';
 import { getPresetById } from '../../engine/presets';
 import { musicProvider } from '../../providers/jiosaavn';
+import { fetchMusicVideoMatch } from '../../services/videoCompanionService';
 import {
   useLibraryStore,
   usePlaybackClockStore,
@@ -80,7 +81,7 @@ export function NowPlayingOverlay() {
 
   const [tab, setTab] = useState<'art' | 'video' | 'queue'>('art');
   const [videoTheater, setVideoTheater] = useState(false);
-  const [noMatchTrackId, setNoMatchTrackId] = useState<string>('');
+  const [noMatchMap, setNoMatchMap] = useState<Record<string, true>>({});
   const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
     trackId: '',
     lines: null,
@@ -90,6 +91,24 @@ export function NowPlayingOverlay() {
   const isOpen = mobileNowOpen || fullscreenNowOpen;
   const lyrics =
     currentTrack?.id && lyricsState.trackId === currentTrack.id ? lyricsState.lines : null;
+  const hasKnownNoMatch = Boolean(currentTrack?.id && noMatchMap[currentTrack.id]);
+
+  // Zero-quota cache-only check to hide Video tab immediately for songs already confirmed no_match
+  useEffect(() => {
+    if (!isOpen || !currentTrack?.id) return;
+    let active = true;
+    void fetchMusicVideoMatch(currentTrack, { cacheOnly: true }).then((res) => {
+      if (!active) return;
+      if (!res.found && res.status === 'no_match') {
+        setNoMatchMap((prev) => (prev[currentTrack.id] ? prev : { ...prev, [currentTrack.id]: true }));
+        setVideoTheater(false);
+        setTab((prev) => (prev === 'video' ? 'art' : prev));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isOpen, currentTrack]);
 
   useEffect(() => {
     if (!isOpen || !currentTrack?.id || !musicProvider.lyrics) return;
@@ -156,14 +175,16 @@ export function NowPlayingOverlay() {
           >
             Song
           </button>
-          <button
-            type="button"
-            data-testid="tab-video"
-            className={`${styles.tab}${tab === 'video' ? ` ${styles.tabActive}` : ''}`}
-            onClick={() => setTab('video')}
-          >
-            Video
-          </button>
+          {!hasKnownNoMatch && (
+            <button
+              type="button"
+              data-testid="tab-video"
+              className={`${styles.tab}${tab === 'video' ? ` ${styles.tabActive}` : ''}`}
+              onClick={() => setTab('video')}
+            >
+              Video
+            </button>
+          )}
           <button
             type="button"
             data-testid="tab-queue"
@@ -183,13 +204,13 @@ export function NowPlayingOverlay() {
       </div>
 
       <div className={styles.center} data-video-active={tab === 'video' ? 'true' : undefined}>
-        {tab === 'video' && noMatchTrackId !== currentTrack.id ? (
+        {tab === 'video' && !hasKnownNoMatch ? (
           <Suspense fallback={<p style={{ color: 'var(--text-secondary)' }}>Loading video…</p>}>
             <MusicVideoTab
               track={currentTrack}
               onTheaterChange={setVideoTheater}
               onNoMatch={(id) => {
-                setNoMatchTrackId(id);
+                setNoMatchMap((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
                 setVideoTheater(false);
                 setTab('art');
                 showToast('Official music video unavailable for this track');

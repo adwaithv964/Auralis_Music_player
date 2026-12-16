@@ -50,7 +50,7 @@ export function RightPanel() {
   const albumPresets = useSettingsStore((s) => s.albumPresets);
 
   const [nowSubTab, setNowSubTab] = useState<'details' | 'video'>('details');
-  const [noMatchTrackId, setNoMatchTrackId] = useState<string>('');
+  const [noMatchMap, setNoMatchMap] = useState<Record<string, true>>({});
   const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
     trackId: '',
     lines: null,
@@ -58,6 +58,7 @@ export function RightPanel() {
   const [dragIdx, setDragIdx] = useState<number | null>(null);
 
   const showToast = useUiStore((s) => s.showToast);
+  const hasKnownNoMatch = Boolean(currentTrack?.id && noMatchMap[currentTrack.id]);
 
   // Zero-quota cache-only check to hide Video tab immediately for songs already confirmed no_match
   useEffect(() => {
@@ -66,7 +67,7 @@ export function RightPanel() {
     void fetchMusicVideoMatch(currentTrack, { cacheOnly: true }).then((res) => {
       if (!active) return;
       if (!res.found && res.status === 'no_match') {
-        setNoMatchTrackId(currentTrack.id);
+        setNoMatchMap((prev) => (prev[currentTrack.id] ? prev : { ...prev, [currentTrack.id]: true }));
         setNowSubTab('details');
       }
     });
@@ -144,9 +145,10 @@ export function RightPanel() {
                 >
                   Art &amp; Info
                 </button>
-                {noMatchTrackId !== currentTrack.id && (
+                {!hasKnownNoMatch && (
                   <button
                     type="button"
+                    data-testid="panel-tab-video"
                     className={`${styles.tab}${nowSubTab === 'video' ? ` ${styles.tabActive}` : ''}`}
                     onClick={() => setNowSubTab('video')}
                   >
@@ -155,12 +157,12 @@ export function RightPanel() {
                 )}
               </div>
 
-              {nowSubTab === 'video' && noMatchTrackId !== currentTrack.id && !overlayOwnsVideo ? (
+              {nowSubTab === 'video' && !hasKnownNoMatch && !overlayOwnsVideo ? (
                 <Suspense fallback={<p style={{ color: 'var(--text-secondary)' }}>Loading video…</p>}>
                   <MusicVideoTab
                     track={currentTrack}
                     onNoMatch={(id) => {
-                      setNoMatchTrackId(id);
+                      setNoMatchMap((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
                       setNowSubTab('details');
                       showToast('Official music video unavailable for this track');
                     }}

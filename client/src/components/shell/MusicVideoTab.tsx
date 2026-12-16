@@ -66,11 +66,15 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
   const [offsetSaving, setOffsetSaving] = useState(false);
   const [syncExpanded, setSyncExpanded] = useState(false);
   const [theater, setTheater] = useState(false);
-  const [syncNotice, setSyncNotice] = useState<string>('');
+  const [syncNoticeState, setSyncNoticeState] = useState<{ trackId: string; message: string }>({
+    trackId: '',
+    message: '',
+  });
   const [debugMetrics, setDebugMetrics] = useState<SyncMetricsSummary | null>(null);
   const [pageVisible, setPageVisible] = useState<boolean>(
     () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
   );
+  const syncNotice = syncNoticeState.trackId === track.id ? syncNoticeState.message : '';
 
   const status = usePlayerStore((s) => s.status);
   const elapsedSec = usePlaybackClockStore((s) => s.elapsedSec);
@@ -179,11 +183,11 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
         offsetSec: offsetRef.current,
         onEvent: (ev) => {
           if (ev.type === 'hold-audio') {
-            setSyncNotice('Video buffering — holding audio briefly');
+            setSyncNoticeState({ trackId: track.id, message: 'Video buffering — holding audio briefly' });
           } else if (ev.type === 'degraded-audio-only') {
-            setSyncNotice('Video stalled — continuing audio-only until recovered');
+            setSyncNoticeState({ trackId: track.id, message: 'Video stalled — continuing audio-only until recovered' });
           } else if (ev.type === 'hold-released' || ev.type === 'degraded-recovered') {
-            setSyncNotice('');
+            setSyncNoticeState({ trackId: track.id, message: '' });
           }
         },
       });
@@ -222,7 +226,7 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
         };
       }
     },
-    [handleAdapterDetach, syncDebug],
+    [handleAdapterDetach, syncDebug, track.id],
   );
 
   useEffect(() => () => handleAdapterDetach(), [handleAdapterDetach]);
@@ -324,7 +328,7 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
           onExitTheater={() => setTheater(false)}
           onErrorNotice={(msg) => {
             stopTicking();
-            setSyncNotice(msg);
+            setSyncNoticeState({ trackId: track.id, message: msg });
           }}
         />
       ) : (

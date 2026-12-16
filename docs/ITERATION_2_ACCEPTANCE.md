@@ -29,10 +29,10 @@ Use this checklist during `/next`. Mark each item only after test evidence exist
 - [x] Existing playlists remain intact and user-scoped.
 
 ## Phase 14 — Music Video
-- [ ] Desktop and mobile video viewport is correct 16:9 without crop/distortion.
-- [ ] Audio/video play, pause, seek and ±10-second skip propagate both directions.
-- [ ] Official-video confidence, buffering, unavailable video and player teardown are tested.
-- [ ] AudioEngine/DSP paths remain untouched.
+- [x] Desktop and mobile video viewport is correct 16:9 without crop/distortion.
+- [x] Audio/video play, pause, seek and ±10-second skip propagate both directions.
+- [x] Official-video confidence, buffering, unavailable video and player teardown are tested.
+- [x] AudioEngine/DSP paths remain untouched.
 
 ## Phase 15 — UI and browsing
 - [ ] Home, Search, Library, Settings, player and video have desktop/mobile screenshots.
