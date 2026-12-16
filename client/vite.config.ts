@@ -2,6 +2,10 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 import { execSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version?: string };
+const pkgVersion = pkg.version ? `v${pkg.version}` : 'v1.1.0';
 
 const sha = (() => {
   try {
@@ -17,7 +21,7 @@ const buildTag = process.env.AURALIS_BUILD_TAG ? ` ${process.env.AURALIS_BUILD_T
 
 export default defineConfig({
   define: {
-    __APP_VERSION__: JSON.stringify(`${sha} ${buildDate}${buildTag}`),
+    __APP_VERSION__: JSON.stringify(`${pkgVersion} · ${sha} ${buildDate}${buildTag}`),
   },
   plugins: [
     react(),

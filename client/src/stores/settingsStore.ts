@@ -223,11 +223,25 @@ function normalizeUiLanguage(raw: unknown): string | null {
   return VALID_LANGUAGES[raw.trim().toLowerCase()] ?? null;
 }
 
+const VALID_ACCENT_MODES: ReadonlySet<AccentMode> = new Set([
+  'artwork',
+  'turmeric',
+  'terracotta',
+  'sage',
+  'slate',
+]);
+
+function normalizeAccentMode(raw: unknown): AccentMode | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase() as AccentMode;
+  return VALID_ACCENT_MODES.has(trimmed) ? trimmed : null;
+}
+
 const DEFAULT_SETTINGS_VALUES = {
   theme: 'dark' as ThemeMode,
-  accentMode: 'artwork' as AccentMode,
-  accent: '#D9A441',
-  useAlbumTint: true,
+  accentMode: 'sage' as AccentMode,
+  accent: '#82AD78',
+  useAlbumTint: false,
   density: 'comfortable' as DensityMode,
   cardSize: 'medium' as CardSizeMode,
   reducedMotion: false,
@@ -257,7 +271,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       if (partial.accentMode !== undefined) {
         next.useAlbumTint = partial.accentMode === 'artwork';
       } else if (partial.useAlbumTint !== undefined) {
-        next.accentMode = partial.useAlbumTint ? 'artwork' : state.accentMode === 'artwork' ? 'turmeric' : state.accentMode;
+        next.accentMode = partial.useAlbumTint ? 'artwork' : state.accentMode === 'artwork' ? 'sage' : state.accentMode;
       }
       return next;
     });
@@ -449,9 +463,17 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
             : 'comfortable'
           : state.density);
 
+      const accentMode: AccentMode =
+        normalizeAccentMode(savedLs.accentMode) ??
+        normalizeAccentMode(mongoPrefs?.accent) ??
+        state.accentMode;
+      const useAlbumTint = accentMode === 'artwork';
+
       return {
         ...state,
         theme,
+        accentMode,
+        useAlbumTint,
         language,
         volume,
         crossfadeSec,

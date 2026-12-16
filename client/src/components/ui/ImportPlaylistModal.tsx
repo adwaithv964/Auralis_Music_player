@@ -63,6 +63,14 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
   if (!open) return null;
 
   const spotifyCap = capabilities?.sources.find((s) => s.id === 'spotify');
+  const isSpotifyUrlInput = (() => {
+    try {
+      const parsed = new URL(url.trim());
+      return parsed.hostname.toLowerCase() === 'open.spotify.com';
+    } catch {
+      return false;
+    }
+  })();
 
   const handleClose = () => {
     abortRef.current?.abort();
@@ -90,6 +98,18 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
 
   const handlePreview = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (mode === 'url' && isSpotifyUrlInput && spotifyCap) {
+      if (!spotifyCap.oauthConfigured) {
+        setError(
+          'Spotify links cannot be imported directly because Spotify restricts unauthenticated playlist access and limits Development Mode apps. Use "Upload Export / Paste Text" (Exportify CSV, Spotify JSON, or track list).',
+        );
+        return;
+      }
+      if (!spotifyCap.oauthConnected) {
+        setError('Please click "Connect Spotify (PKCE)" above first, or switch to "Upload Export / Paste Text".');
+        return;
+      }
+    }
     abortRef.current?.abort();
     const ctrl = new AbortController();
     abortRef.current = ctrl;
@@ -346,9 +366,23 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
             </label>
 
             {error && (
-              <p role="alert" style={{ margin: 0, color: 'var(--status-error)', fontSize: 'var(--text-sm)' }}>
-                {error}
-              </p>
+              <div role="alert" style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                <p style={{ margin: 0, color: 'var(--status-error)', fontSize: 'var(--text-sm)' }}>
+                  {error}
+                </p>
+                {mode === 'url' && isSpotifyUrlInput && (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => {
+                      setMode('export');
+                      setError(null);
+                    }}
+                  >
+                    Switch to Upload Export / Paste Text
+                  </button>
+                )}
+              </div>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
@@ -462,9 +496,23 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
             </div>
 
             {error && (
-              <p role="alert" style={{ margin: 0, color: 'var(--status-error)', fontSize: 'var(--text-sm)' }}>
-                {error}
-              </p>
+              <div role="alert" style={{ display: 'flex', flexDirection: 'column', gap: 8, alignItems: 'flex-start' }}>
+                <p style={{ margin: 0, color: 'var(--status-error)', fontSize: 'var(--text-sm)' }}>
+                  {error}
+                </p>
+                {mode === 'url' && isSpotifyUrlInput && (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => {
+                      setMode('export');
+                      setError(null);
+                    }}
+                  >
+                    Switch to Upload Export / Paste Text
+                  </button>
+                )}
+              </div>
             )}
 
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>

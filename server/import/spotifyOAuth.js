@@ -284,22 +284,29 @@ async function fetchSpotifyPlaylistViaOAuth(userId, playlistId, { signal, fetchI
 
   const meta = await metaResp.json();
   const items = [];
-  let nextUrl = `${SPOTIFY_API_BASE}/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100`;
+  let nextUrl = `${SPOTIFY_API_BASE}/playlists/${encodeURIComponent(playlistId)}/items?limit=100`;
   let pages = 0;
 
   while (nextUrl && pages < 5 && items.length < 200) {
     pages += 1;
-    const pageResp = await fetchImpl(nextUrl, {
+    let pageResp = await fetchImpl(nextUrl, {
       headers,
       signal: signal || AbortSignal.timeout(10000),
     });
+    if (pages === 1 && (pageResp.status === 404 || pageResp.status === 400) && nextUrl.includes('/items?')) {
+      nextUrl = `${SPOTIFY_API_BASE}/playlists/${encodeURIComponent(playlistId)}/tracks?limit=100`;
+      pageResp = await fetchImpl(nextUrl, {
+        headers,
+        signal: signal || AbortSignal.timeout(10000),
+      });
+    }
     if (pageResp.status === 429) {
       break;
     }
     if (!pageResp.ok) break;
     const pageData = await pageResp.json();
     for (const row of Array.isArray(pageData?.items) ? pageData.items : []) {
-      const tr = row?.track;
+      const tr = row?.item || row?.track;
       if (!tr || !tr.name || tr.type !== 'track') {
         items.push({
           title: tr?.name || 'Unavailable item',

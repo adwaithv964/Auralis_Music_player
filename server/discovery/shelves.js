@@ -1,6 +1,6 @@
 const crypto = require('node:crypto');
-const { normalizeBasic } = require('../search/phonetic');
 const { discoveryCache } = require('./cache');
+const { getPopularArtistsForLanguage } = require('./artists');
 const {
   fetchLaunchData,
   fetchTrendingSongs,
@@ -68,7 +68,7 @@ async function getLanguageBaseCatalog(normLang) {
     const mergedNewSongs = interleaveUnique(parts.map((p) => p.newReleaseSongs));
     const mergedNewAlbums = interleaveUnique(parts.map((p) => p.newReleaseAlbums));
     const mergedCharts = interleaveUnique(parts.map((p) => p.chartSongs));
-    const mergedArtists = interleaveUnique(parts.map((p) => p.popularArtists));
+    const mergedArtists = await getPopularArtistsForLanguage('all');
     return {
       trending: mergedTrending,
       newReleaseSongs: mergedNewSongs,
@@ -82,7 +82,7 @@ async function getLanguageBaseCatalog(normLang) {
   }
 
   // Parallel cached building blocks with language-specific TTLs & stale-if-error
-  const [launchRes, trendingRes, newRelRes, chartsRes] = await Promise.all([
+  const [launchRes, trendingRes, newRelRes, chartsRes, popularArtists] = await Promise.all([
     discoveryCache.getOrFetch(
       `disc:launch:${normLang}`,
       CHARTS_TTL_MS,
@@ -174,46 +174,13 @@ async function getLanguageBaseCatalog(normLang) {
       },
       { allowStale: true },
     ),
+    getPopularArtistsForLanguage(normLang).catch(() => []),
   ]);
 
   const trendingItems = trendingRes.value?.items || [];
   const chartItems = chartsRes.value?.items || [];
   const newSongs = newRelRes.value?.songs || [];
   const newAlbums = newRelRes.value?.albums || [];
-
-  // Derive Popular Artists strictly from language-verified songs (no unknown guesses)
-  const artistMap = new Map();
-  for (const song of [...trendingItems, ...chartItems, ...newSongs]) {
-    if (song.language !== normLang) continue;
-    const primaryName = String(song.artist || '').split(/[,&]/)[0]?.trim();
-    if (!primaryName) continue;
-    const k = normalizeBasic(primaryName);
-    if (!artistMap.has(k)) {
-      artistMap.set(k, {
-        id: song.artistIds?.[0] || k,
-        name: primaryName,
-        artworkUrl: song.artQuality === 'original' ? song.artworkUrl : '',
-        language: normLang,
-        source: song.source,
-        fetchedAt: song.fetchedAt,
-        rankReason: `Popular in ${normLang}`,
-        score: 0,
-      });
-    }
-    const entry = artistMap.get(k);
-    entry.score += 1 + Math.log10((Number(song.playCount) || 0) + 1) * 0.3;
-    if (!entry.artworkUrl && song.artQuality === 'original' && song.artworkUrl) {
-      entry.artworkUrl = song.artworkUrl;
-    }
-  }
-  const popularArtists = Array.from(artistMap.values())
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 12)
-    .map((a) => {
-      const out = { ...a };
-      delete out.score;
-      return out;
-    });
 
   const excludedByLanguage =
     (trendingRes.value?.excludedCount || 0) +

@@ -41,6 +41,8 @@ const UserAuth = require('./models/UserAuth');
 const { fetchTrending } = require('./trendingService');
 const { requireAuth, optionalAuth } = require('./middleware/auth');
 const { getShelves, getMoreShelfItems, startPrewarmScheduler } = require('./discovery/shelves');
+const { getArtistDetailsByIdOrName } = require('./discovery/artists');
+const { fetchMoodTracks } = require('./discovery/moods');
 const { recordEvents, getUserPersonalizedSignals } = require('./discovery/events');
 const {
   ImportError,
@@ -1399,10 +1401,11 @@ app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
       personalized: payload.personalized,
       dbOffline: payload.dbOffline,
       shelves: payload.shelves.map((s) => [s.name, s.tracks.map((t) => t.id), Boolean(s.hasMore)]),
+      artists: payload.popularArtists.map((a) => [a.id, a.artworkUrl]),
     }))
     .digest("hex")
     .slice(0, 16);
-  const etag = `"shelves-${req.userId ? String(req.userId) : "anon"}-${payload.language}-${shelfDigest}"`;
+  const etag = `"shelves-v2-${req.userId ? String(req.userId) : "anon"}-${payload.language}-${shelfDigest}"`;
   res.setHeader("ETag", etag);
   res.setHeader("Vary", "Authorization");
   res.setHeader("Cache-Control", "private, no-cache");
@@ -1440,6 +1443,41 @@ app.get("/api/shelves/more", optionalAuth, wrap(async (req, res) => {
   res.setHeader("Vary", "Authorization");
   res.setHeader("Cache-Control", "private, no-cache");
   res.json(payload);
+}));
+
+app.get("/api/shelves/mood", wrap(async (req, res) => {
+  const lang = String(req.query.lang || "malayalam").trim();
+  const mood = String(req.query.mood || "").trim();
+  const force = req.query.force === "1";
+
+  const ac = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) ac.abort();
+  });
+
+  try {
+    const payload = await fetchMoodTracks({ lang, mood, signal: ac.signal, force });
+    if (ac.signal.aborted || res.writableEnded) return;
+    res.setHeader("Cache-Control", "public, max-age=300");
+    res.json(payload);
+  } catch (err) {
+    if (err?.name === "AbortError" || ac.signal.aborted) {
+      if (!res.writableEnded) res.status(499).end();
+      return;
+    }
+    throw err;
+  }
+}));
+
+app.get("/api/artist/:id", wrap(async (req, res) => {
+  const idOrName = decodeURIComponent(String(req.params.id || "")).trim();
+  const lang = String(req.query.lang || "malayalam").trim();
+  if (!idOrName) {
+    return res.status(400).json({ error: "Artist identifier is required" });
+  }
+  const details = await getArtistDetailsByIdOrName(idOrName, lang);
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.json(details);
 }));
 
 app.post("/api/events", optionalAuth, wrap(async (req, res) => {

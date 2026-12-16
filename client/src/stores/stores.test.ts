@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useQueueStore } from './queueStore';
 import { usePlayerStore, usePlaybackClockStore } from './playerStore';
+import { useSettingsStore } from './settingsStore';
 import { loadPlaybackSnapshot, resetDbForTests } from '../persistence/db';
 import type { Track } from '../providers/schemas';
 
@@ -77,5 +78,17 @@ describe('Zustand stores', () => {
     if (snap) usePlayerStore.getState().hydratePlayer(snap);
     expect(usePlayerStore.getState().currentTrack?.id).toBe('1');
     expect(usePlaybackClockStore.getState().elapsedSec).toBe(48);
+  });
+
+  it('defaults accentMode to sage and preserves sage over legacy hex mongo prefs', () => {
+    useSettingsStore.getState().resetSettings('user:test-sage');
+    expect(useSettingsStore.getState().accentMode).toBe('sage');
+    expect(useSettingsStore.getState().useAlbumTint).toBe(false);
+
+    useSettingsStore.getState().hydrateSettings(null, { accent: '#67f0b7' });
+    expect(useSettingsStore.getState().accentMode).toBe('sage');
+
+    useSettingsStore.getState().hydrateSettings(null, { accent: 'turmeric' });
+    expect(useSettingsStore.getState().accentMode).toBe('turmeric');
   });
 });

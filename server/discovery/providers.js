@@ -14,12 +14,18 @@ const LANGUAGE_CHART_PLAYLISTS = {
   english: '1134595537',   // International: India Superhits Top 50
 };
 
+function isPlaceholderImage(url = '') {
+  const s = String(url || '').trim().toLowerCase();
+  if (!s) return true;
+  return s.includes('artist-default') || s.includes('default');
+}
+
 function upgradeImage(url = '') {
-  if (!url) return '';
+  if (!url || isPlaceholderImage(url)) return '';
   return String(url)
     .replace(/^http:\/\//i, 'https://')
     .replace(/150x150/g, '500x500')
-    .replace(/_50x50\./g, '_500x500.');
+    .replace(/([_-])50x50(\.[a-z0-9]+(?:\?.*)?)$/i, '$1500x500$2');
 }
 
 function parseJsonSafe(text) {
@@ -124,7 +130,14 @@ function normalizeSongItem(item, source, fetchedAt = Date.now()) {
   const playCount = Number(item.play_count ?? mi.play_count ?? 0) || 0;
   const duration = Number(mi.duration ?? item.duration ?? 0) || 0;
   const releaseDate = String(mi.release_date || item.release_date || '').trim();
-  const year = String(item.year || (releaseDate ? releaseDate.slice(0, 4) : '')).trim();
+  const relYearMatch = releaseDate.match(/^(\d{4})/);
+  const relYearNum = relYearMatch ? Number(relYearMatch[1]) : 0;
+  const rawYearNum = Number(item.year) || 0;
+  const effectiveYearNum =
+    relYearNum >= 1900 && (!rawYearNum || relYearNum < rawYearNum)
+      ? relYearNum
+      : rawYearNum || relYearNum;
+  const year = effectiveYearNum >= 1900 ? String(effectiveYearNum) : '';
 
   return {
     id: `saavn-${item.id}`,
@@ -303,10 +316,11 @@ async function fetchArtistTopSongs(artistId, language = 'malayalam') {
     .map((x) => normalizeSongItem(x, 'jiosaavn:artist_reco', fetchedAt))
     .filter(Boolean);
 
+  const rawArtistImg = isPlaceholderImage(data.image || '') ? '' : upgradeImage(data.image || '');
   const artist = {
     id: String(data.artistId || artistId),
     name: decodeHtmlEntities(data.name || '').trim(),
-    artworkUrl: upgradeImage(data.image || ''),
+    artworkUrl: rawArtistImg,
     followerCount: Number(data.follower_count || data.fan_count || 0) || 0,
     dominantLanguage: String(data.dominantLanguage || '').toLowerCase(),
     availableLanguages: Array.isArray(data.availableLanguages)
@@ -399,6 +413,7 @@ async function searchSaavnRawAlbums(query, language = 'malayalam', n = 8, { viaG
 
 module.exports = {
   LANGUAGE_CHART_PLAYLISTS,
+  isPlaceholderImage,
   upgradeImage,
   fetchSaavnQueued,
   normalizeSongItem,

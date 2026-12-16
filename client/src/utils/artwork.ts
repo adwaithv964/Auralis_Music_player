@@ -25,9 +25,48 @@ export function artProxy(url?: string | null): string {
   return `/api/artwork?url=${encodeURIComponent(url)}`;
 }
 
+/** Returns true if an image URL is empty or a provider placeholder asset. */
+export function isPlaceholderImageUrl(url?: string | null): boolean {
+  const s = typeof url === 'string' ? url.trim().toLowerCase() : '';
+  if (!s) return true;
+  return s.includes('artist-default') || s.includes('default');
+}
+
+/** Decodes HTML entities (`&quot;`, `&amp;`, `&#039;`, etc.) cleanly. */
+export function decodeHtmlText(str?: string | null): string {
+  if (!str) return '';
+  let out = String(str);
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = out
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0*39;|&apos;|&#x0*27;/gi, "'")
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
+
+/** Upgrades a JioSaavn image URL (50x50 / 150x150) to 500x500 HTTPS, or returns '' if placeholder. */
+export function upgradeTo500(url?: string | null): string {
+  if (!url || isPlaceholderImageUrl(url)) return '';
+  return artProxy(
+    String(url)
+      .trim()
+      .replace(/^http:\/\//i, 'https://')
+      .replace(/150x150/g, '500x500')
+      .replace(/([_-])50x50(\.[a-z0-9]+(?:\?.*)?)$/i, '$1500x500$2'),
+  );
+}
+
 /** Request right-sized thumbnail artwork (150x150) for dense rows & shelf cards. */
 export function artThumb(url?: string | null): string {
-  if (!url) return '';
+  if (!url || isPlaceholderImageUrl(url)) return '';
   const proxied = artProxy(url);
   return proxied
     .replace('500x500', '150x150')
@@ -37,10 +76,11 @@ export function artThumb(url?: string | null): string {
 
 /** Request large artwork (500x500) ONLY for Now Playing / Album header. */
 export function artLarge(url?: string | null): string {
-  if (!url) return '';
+  if (!url || isPlaceholderImageUrl(url)) return '';
   const proxied = artProxy(url);
   return proxied
     .replace('150x150', '500x500')
+    .replace(/([_-])50x50(\.[a-z0-9]+(?:\?.*)?)$/i, '$1500x500$2')
     .replace('100x100bb', '500x500bb');
 }
 
@@ -49,7 +89,7 @@ export function formatTime(secs?: number | null): string {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
-const FROM_SUFFIX_RE = /\s*(?:\((?:From|from)\s+["'“”‘’]([^"'“”‘’]+)["'“”‘’]\)|\[(?:From|from)\s+["'“”‘’]([^"'“”‘’]+)["'“”‘’]\]|\s+-\s+From\s+["'“”‘’]([^"'“”‘’]+)["'“”‘’])\s*$/i;
+const FROM_SUFFIX_RE = /\s*(?:\((?:From|from)\s*["'“”‘’]?([^)"'“”‘’]+)["'“”‘’]?\)|\[(?:From|from)\s*["'“”‘’]?([^\]"'“”‘’]+)["'“”‘’]?\]|\((?:From|from)\s*["'“”‘’]?[^)]*$|\s+-\s+From\s+["'“”‘’]?([^"'“”‘’]+)["'“”‘’]?)\s*$/i;
 const SOUNDTRACK_SUFFIX_RE = /\s*(?:\(Original Motion Picture Soundtrack\)|\[Original Motion Picture Soundtrack\]|\s+-\s+Single)\s*$/i;
 const COMPILATION_ALBUM_RE = /\b(replay|hits|superhits|chartbusters|top\s*\d+|best\s+of|jukebox|mashup|playlist|non[\s-]?stop|evergreen|essentials|collection|greatest|golden|melodies\s+of\s+\d{4}|hits\s+of\s+\d{4})\b|\b(19|20)\d{2}\s*(hits|top|chart|rewind|special)\b/i;
 
@@ -59,10 +99,11 @@ const COMPILATION_ALBUM_RE = /\b(replay|hits|superhits|chartbusters|top\s*\d+|be
  */
 export function cleanTrackTitle(title?: string | null): string {
   if (!title) return '';
-  let cleaned = title.trim();
+  const decoded = decodeHtmlText(title).trim();
+  let cleaned = decoded;
   cleaned = cleaned.replace(FROM_SUFFIX_RE, '').trim();
   cleaned = cleaned.replace(SOUNDTRACK_SUFFIX_RE, '').trim();
-  return cleaned || title.trim();
+  return cleaned || decoded;
 }
 
 /** Extracts film name from `(From "Film")` when available. */
@@ -86,7 +127,7 @@ export function resolveTrackArtwork(
   track: { album?: string | null; artworkUrl?: string | null; artQuality?: string | null },
   size: 'thumb' | 'large' = 'thumb',
 ): string {
-  if (!track.artworkUrl) return '';
+  if (!track.artworkUrl || isPlaceholderImageUrl(track.artworkUrl)) return '';
   if (track.artQuality === 'compilation') {
     return '';
   }

@@ -19,9 +19,10 @@ function detectVariant(rawTitle = '') {
 
 function cleanTitle(raw = '') {
   return String(raw)
-    .replace(/\s*[([ ]\s*(from|original motion picture soundtrack|original soundtrack|ost)\b[^)\]]*[)\]]/gi, '')
-    .replace(/\s*[\(\[]\s*(from|original motion picture soundtrack|original soundtrack|ost)\b[^\)\]]*[\)\]]/gi, '')
-    .replace(/\s+-\s*(from|original)\b.*$/i, '')
+    .replace(/\s*[([ ]\s*(?:from|original motion picture soundtrack|original soundtrack|ost)\b[^)\]]*[)\]]/gi, '')
+    .replace(/\s*[(\[]\s*(?:from|original motion picture soundtrack|original soundtrack|ost)\b[^\)\]]*[\)\]]/gi, '')
+    .replace(/\s*[(\[]\s*from\s*["'“”‘’][^)\]]*$/gi, '')
+    .replace(/\s+-\s*(?:from|original)\b.*$/i, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

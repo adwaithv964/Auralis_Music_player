@@ -34,8 +34,8 @@ function LoadingSpinner() {
         style={{
           width: 34,
           height: 34,
-          border: '3px solid rgba(217, 164, 65, 0.22)',
-          borderTopColor: 'var(--accent, #D9A441)',
+          border: '3px solid rgba(130, 173, 120, 0.22)',
+          borderTopColor: 'var(--accent, #82AD78)',
           borderRadius: '50%',
           animation: 'auralisSpin 0.75s linear infinite',
         }}

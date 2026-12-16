@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { ArtistAvatar } from '../components/ui/ArtistAvatar';
 import { PlayIcon, ShuffleIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
 import { musicProvider } from '../providers/jiosaavn';
 import type { Track } from '../providers/schemas';
-import { useLibraryStore, usePlayerStore, useQueueStore, useUiStore } from '../stores';
-import { artLarge, artThumb, isCompilationAlbum } from '../utils/artwork';
+import { useLibraryStore, usePlayerStore, useQueueStore, useSettingsStore, useUiStore } from '../stores';
+import { cacheResolvedArtist, getCachedArtistFromStorage } from '../utils/artistCache';
+import { artThumb, isCompilationAlbum } from '../utils/artwork';
 import { useHeaderTint } from '../utils/useHeaderTint';
 import styles from './Pages.module.css';
 
@@ -28,21 +30,36 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
-  const cleanArtist = artistName.trim();
-  const artistKey = cleanArtist.toLowerCase();
+  const language = useSettingsStore((s) => s.language);
+  const cleanParam = artistName.trim();
+  const cachedArtist = getCachedArtistFromStorage(cleanParam);
+  const paramKey = cleanParam.toLowerCase();
 
-  const [fetchState, setFetchState] = useState<{ key: string; tracks: Track[] }>({
+  const [fetchState, setFetchState] = useState<{
+    key: string;
+    resolvedName: string;
+    portraitUrl: string;
+    tracks: Track[];
+  }>({
     key: '',
+    resolvedName: '',
+    portraitUrl: '',
     tracks: [],
   });
 
-  const loading = Boolean(cleanArtist) && fetchState.key !== artistKey;
+  const loading = Boolean(cleanParam) && fetchState.key !== paramKey;
+  const displayArtist =
+    (fetchState.key === paramKey ? fetchState.resolvedName : '') ||
+    cachedArtist?.name ||
+    (/^\d+$/.test(cleanParam) ? 'Artist' : cleanParam);
+  const artistKey = displayArtist.toLowerCase();
   const remoteTracks = useMemo(
-    () => (fetchState.key === artistKey ? fetchState.tracks : []),
-    [fetchState, artistKey],
+    () => (fetchState.key === paramKey ? fetchState.tracks : []),
+    [fetchState, paramKey],
   );
 
   const knownTracks = useMemo(() => {
+    if (!artistKey || artistKey === 'artist') return [];
     const merged = [...externalTracks, ...likedSongs, ...playHistory, ...localTracks];
     const seen = new Set<string>();
     return merged.filter((t) => {
@@ -53,24 +70,66 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
   }, [externalTracks, likedSongs, playHistory, localTracks, artistKey]);
 
   useEffect(() => {
-    if (!cleanArtist) return;
+    if (!cleanParam) return;
     const ctrl = new AbortController();
-    musicProvider
-      .search(cleanArtist, { limit: 35, signal: ctrl.signal })
-      .then((res) => {
-        const filtered = res.tracks.filter((t) =>
-          t.artist.toLowerCase().includes(artistKey),
-        );
-        setFetchState({
-          key: artistKey,
-          tracks: filtered.length > 0 ? filtered : res.tracks.slice(0, 12),
-        });
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) setFetchState({ key: artistKey, tracks: [] });
+    const run = async () => {
+      if (musicProvider.artistDetails) {
+        const details = await musicProvider.artistDetails(cleanParam, language, ctrl.signal);
+        if (ctrl.signal.aborted) return;
+        if (details?.artist) {
+          cacheResolvedArtist(details.artist);
+        }
+        const resolvedName = details?.artist?.name || cachedArtist?.name || cleanParam;
+        const portrait = details?.artist?.artworkUrl || cachedArtist?.artworkUrl || '';
+        if (details && details.topSongs.length > 0) {
+          setFetchState({
+            key: paramKey,
+            resolvedName,
+            portraitUrl: portrait,
+            tracks: details.topSongs,
+          });
+          return;
+        }
+        if (!/^\d+$/.test(resolvedName)) {
+          const res = await musicProvider.search(resolvedName, { limit: 35, signal: ctrl.signal });
+          if (ctrl.signal.aborted) return;
+          const rk = resolvedName.toLowerCase();
+          const filtered = res.tracks.filter((t) => t.artist.toLowerCase().includes(rk));
+          setFetchState({
+            key: paramKey,
+            resolvedName,
+            portraitUrl: portrait,
+            tracks: filtered.length > 0 ? filtered : res.tracks.slice(0, 12),
+          });
+          return;
+        }
+        setFetchState({ key: paramKey, resolvedName, portraitUrl: portrait, tracks: [] });
+        return;
+      }
+
+      const res = await musicProvider.search(cleanParam, { limit: 35, signal: ctrl.signal });
+      if (ctrl.signal.aborted) return;
+      const filtered = res.tracks.filter((t) => t.artist.toLowerCase().includes(paramKey));
+      setFetchState({
+        key: paramKey,
+        resolvedName: cleanParam,
+        portraitUrl: cachedArtist?.artworkUrl || '',
+        tracks: filtered.length > 0 ? filtered : res.tracks.slice(0, 12),
       });
+    };
+
+    void run().catch(() => {
+      if (!ctrl.signal.aborted) {
+        setFetchState({
+          key: paramKey,
+          resolvedName: cachedArtist?.name || cleanParam,
+          portraitUrl: cachedArtist?.artworkUrl || '',
+          tracks: [],
+        });
+      }
+    });
     return () => ctrl.abort();
-  }, [cleanArtist, artistKey]);
+  }, [cleanParam, paramKey, language, cachedArtist?.name, cachedArtist?.artworkUrl]);
 
   const tracks = useMemo(() => {
     const seen = new Set<string>();
@@ -99,7 +158,10 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
     return Array.from(map.values());
   }, [tracks]);
 
-  const portraitUrl = tracks.find((t) => !isCompilationAlbum(t.album))?.artworkUrl ?? tracks[0]?.artworkUrl ?? '';
+  const portraitUrl =
+    (fetchState.key === paramKey ? fetchState.portraitUrl : '') ||
+    cachedArtist?.artworkUrl ||
+    '';
   const headerTint = useHeaderTint(portraitUrl);
 
   return (
@@ -109,17 +171,12 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
         style={{ '--header-tint': headerTint } as CSSProperties}
       >
         <div className={`${styles.detailArt} ${styles.detailArtRound}`}>
-          <TrackArtwork
-            src={portraitUrl ? artLarge(portraitUrl) : ''}
-            alt={cleanArtist}
-            eager
-            iconSize={42}
-          />
+          <ArtistAvatar name={displayArtist} src={portraitUrl} />
         </div>
 
         <div className={styles.detailMeta}>
           <span className={styles.eyebrow}>Artist</span>
-          <h1 className={styles.pageTitle}>{cleanArtist || 'Artist'}</h1>
+          <h1 className={styles.pageTitle}>{displayArtist || 'Artist'}</h1>
           <span className={styles.quickSub}>
             {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'}
             {albums.length > 0 ? ` · ${albums.length} ${albums.length === 1 ? 'album' : 'albums'}` : ''}
@@ -160,7 +217,7 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
           ))}
         </div>
       ) : tracks.length === 0 ? (
-        <div className={styles.emptyState}>No tracks found for {cleanArtist}.</div>
+        <div className={styles.emptyState}>No tracks found for {displayArtist}.</div>
       ) : (
         <section className={styles.shelf} aria-label="Popular tracks">
           <h2 className={styles.shelfTitle}>Popular</h2>

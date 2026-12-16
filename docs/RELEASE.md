@@ -85,6 +85,11 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 
 ---
 
+- **v1.1.0 Home Discovery & Artist Feed Fixes (`rebuild`):**
+  - **Real Artist Photos:** Curated per-language artist lists now resolve directly via JioSaavn `search.getArtistResults` (upgraded to `500x500`, rejecting `artist-default` / `default` placeholders, never derived from song/album covers), cached for `7 d` under versioned `v2` keys (`disc:artist:v2:*`, `auralis:artist:v2:*`), with lazy-loaded circular gradient initials avatars and `GET /api/artist/:id` navigation.
+  - **Curated Playlist-Backed Mood Engine:** Replaced keyword-based mood search with `moods.config` + `GET /api/shelves/mood` backed by `search.getPlaylistResults` and `playlist.getDetails` (plus `artistSeeds` top-up below 6 tracks), strict language/year-range (`1990–1999` for `90s`, retaining yearless tracks only from 90s-specific playlists), junk/compilation filtering, cover/title dedupe, HTML entity decoding, `AbortController` chip-switch cancellation, and versioned `6 h` `mood:v2:*` caching.
+  - **Version & Auto-Update:** Bumped app version to `v1.1.0` (`package.json`, `client/package.json`, `__APP_VERSION__`) so the existing prompt-mode PWA `"New version ready"` + `Reload` toast triggers cleanly while preserving `vercel.json` no-cache headers and `v2` cache key invalidation.
+
 ## 7. Follow-Up List (Next Release)
 - Configure and verify `YOUTUBE_API_KEY` on the Render production service dashboard right after merge.
 - Run an unattended 60–120 minute playback soak and live `devicechange`/Slow 4G pass on `https://auralis-music-player.vercel.app` once deployed.

@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArtistAvatar } from '../components/ui/ArtistAvatar';
 import { ChevronLeftIcon, ChevronRightIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackCard } from '../components/ui/TrackCard';
+import { MOODS } from '../config/moods.config';
 import type { Track } from '../providers/schemas';
 import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore, type ShelfPaginationState } from '../stores';
+import { cachePopularArtists } from '../utils/artistCache';
 import { artThumb, cleanTrackTitle, resolveTrackArtwork } from '../utils/artwork';
 import styles from './Pages.module.css';
 
@@ -13,16 +16,6 @@ const LANGUAGES = [
   { id: 'Hindi', label: 'Hindi' },
   { id: 'English', label: 'English' },
   { id: 'All', label: 'All' },
-] as const;
-
-const MOODS = [
-  { id: '', label: 'All Moods' },
-  { id: 'romantic', label: 'Romantic' },
-  { id: 'melody', label: 'Melody' },
-  { id: 'mass', label: 'Mass Beats' },
-  { id: 'sad', label: 'Soulful' },
-  { id: '90s', label: '90s Classics' },
-  { id: 'devotional', label: 'Devotional' },
 ] as const;
 
 interface ShelfSectionProps {
@@ -200,6 +193,7 @@ export function HomePage() {
   const shelfPagination = useUiStore((s) => s.shelfPagination);
   const homeExplore = useUiStore((s) => s.homeExplore);
   const moodTracks = useUiStore((s) => s.moodTracks);
+  const moodError = useUiStore((s) => s.moodError);
   const exploreSentinelRef = useRef<HTMLDivElement>(null);
   const isLoadingCatalog = useUiStore((s) => s.isLoadingCatalog);
   const playTrackList = useUiStore((s) => s.playTrackList);
@@ -248,6 +242,12 @@ export function HomePage() {
     if (mood || !shelvesData || shelvesData.language !== langKey) return [];
     return shelvesData.popularArtists.slice(0, 6);
   }, [mood, shelvesData, langKey]);
+
+  useEffect(() => {
+    if (popularArtists.length > 0) {
+      cachePopularArtists(popularArtists);
+    }
+  }, [popularArtists]);
 
   const newAlbums = useMemo(() => {
     if (mood || !shelvesData || shelvesData.language !== langKey) return [];
@@ -419,7 +419,7 @@ export function HomePage() {
       )}
 
       {mood ? (
-        moodTracks.length >= 4 && (
+        moodTracks.length > 0 && (
           <ShelfSection
             title={`${activeMoodLabel} · ${normalizedLang}`}
             tracks={moodTracks}
@@ -458,14 +458,15 @@ export function HomePage() {
                     key={artist.id || artist.name}
                     type="button"
                     className={styles.entityCard}
-                    onClick={() => navigate({ page: 'artist', id: artist.name })}
+                    onClick={() =>
+                      navigate({
+                        page: 'artist',
+                        id: /^\d+$/.test(artist.id) ? artist.id : artist.name,
+                      })
+                    }
                   >
                     <div className={styles.entityCover} style={{ borderRadius: '50%' }}>
-                      <TrackArtwork
-                        src={artist.artworkUrl ? artThumb(artist.artworkUrl) : ''}
-                        alt={artist.name}
-                        iconSize={26}
-                      />
+                      <ArtistAvatar name={artist.name} src={artist.artworkUrl} />
                     </div>
                     <span className={styles.entityTitle}>{artist.name}</span>
                     <span className={styles.entitySub}>Artist</span>
@@ -590,11 +591,12 @@ export function HomePage() {
       )}
 
       {!isLoadingCatalog &&
-        (mood ? moodTracks.length < 4 : activeShelves.length === 0) &&
-        quickItems.length === 0 && (
+        (mood ? moodTracks.length === 0 : activeShelves.length === 0 && quickItems.length === 0) && (
           <div className={styles.emptyState}>
             <p style={{ margin: '0 0 12px' }}>
-              Could not load catalogue shelves right now.
+              {mood
+                ? (moodError || `No verified ${activeMoodLabel} tracks available for ${normalizedLang} right now.`)
+                : 'Could not load catalogue shelves right now.'}
             </p>
             <button
               type="button"

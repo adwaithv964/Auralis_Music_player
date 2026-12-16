@@ -1,9 +1,11 @@
+import { ARTIST_CACHE_TTL_MS, ARTIST_CACHE_VERSION, MOOD_CACHE_TTL_MS, MOOD_CACHE_VERSION } from '../config/moods.config';
 import {
   getMetadataCache,
   setMetadataCache,
 } from '../persistence/db';
 import { getApiToken } from '../services/api';
 import type {
+  MoodShelvesOptions,
   MusicProvider,
   SearchOptions,
   ShelfMoreOptions,
@@ -13,6 +15,8 @@ import type {
 import {
   AggregatedSearchResultSchema,
   AlbumDetailsSchema,
+  ArtistDetailsResponseSchema,
+  MoodShelvesResponseSchema,
   PlaylistDetailsSchema,
   SearchResultSchema,
   ShelfMoreResponseSchema,
@@ -22,6 +26,8 @@ import {
   TrendingResponseSchema,
   type AggregatedSearchResult,
   type AlbumDetails,
+  type ArtistDetailsResponse,
+  type MoodShelvesResponse,
   type PlaylistDetails,
   type SearchResult,
   type ShelfMoreResponse,
@@ -536,6 +542,83 @@ export class JioSaavnProvider implements MusicProvider {
     }
     const raw: unknown = await res.json();
     return ShelfMoreResponseSchema.parse(raw);
+  }
+
+  async moodShelves(
+    language = 'malayalam',
+    mood = '',
+    options: MoodShelvesOptions = {},
+  ): Promise<MoodShelvesResponse> {
+    const normLang = language.trim().toLowerCase() || 'malayalam';
+    const normMood = mood.trim().toLowerCase();
+    const cacheKey = `mood:${MOOD_CACHE_VERSION}:${normLang}:${normMood}`;
+
+    if (!options.force) {
+      const mem = this.memCache.get(cacheKey);
+      if (mem && !mem.isStale) {
+        return mem.value as MoodShelvesResponse;
+      }
+      const idbEntry = await getMetadataCache<MoodShelvesResponse>(cacheKey);
+      if (options.signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      if (idbEntry && Date.now() <= idbEntry.expiresAt) {
+        this.memCache.set(cacheKey, idbEntry.value, Math.max(0, idbEntry.expiresAt - Date.now()));
+        return idbEntry.value;
+      }
+    }
+
+    const params = new URLSearchParams({ lang: normLang, mood: normMood });
+    if (options.force) params.set('force', '1');
+    const res = await fetch(`/api/shelves/mood?${params.toString()}`, { signal: options.signal });
+    if (!res.ok) {
+      throw new Error(`Mood fetch failed: ${res.status}`);
+    }
+    const raw: unknown = await res.json();
+    const parsed = MoodShelvesResponseSchema.parse(raw);
+    if (parsed.tracks.length > 0) {
+      this.memCache.set(cacheKey, parsed, MOOD_CACHE_TTL_MS);
+      void setMetadataCache(cacheKey, parsed, MOOD_CACHE_TTL_MS);
+    }
+    return parsed;
+  }
+
+  async artistDetails(
+    idOrName: string,
+    language = 'malayalam',
+    signal?: AbortSignal,
+  ): Promise<ArtistDetailsResponse | null> {
+    const clean = idOrName.trim();
+    if (!clean) return null;
+    const normLang = language.trim().toLowerCase() || 'malayalam';
+    const cacheKey = `artist_details:${ARTIST_CACHE_VERSION}:${clean.toLowerCase()}:${normLang}`;
+
+    const mem = this.memCache.get(cacheKey);
+    if (mem && !mem.isStale) {
+      return mem.value as ArtistDetailsResponse;
+    }
+
+    const idbEntry = await getMetadataCache<ArtistDetailsResponse>(cacheKey);
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    if (idbEntry && Date.now() <= idbEntry.expiresAt) {
+      this.memCache.set(cacheKey, idbEntry.value, Math.max(0, idbEntry.expiresAt - Date.now()));
+      return idbEntry.value;
+    }
+
+    const res = await fetch(
+      `/api/artist/${encodeURIComponent(clean)}?lang=${encodeURIComponent(normLang)}`,
+      { signal },
+    );
+    if (!res.ok) return null;
+    const raw: unknown = await res.json();
+    const parsed = ArtistDetailsResponseSchema.parse(raw);
+    if (parsed.artist || parsed.topSongs.length > 0) {
+      this.memCache.set(cacheKey, parsed, ARTIST_CACHE_TTL_MS);
+      void setMetadataCache(cacheKey, parsed, ARTIST_CACHE_TTL_MS);
+    }
+    return parsed;
   }
 
   async lyrics(id: string, signal?: AbortSignal): Promise<string[] | null> {

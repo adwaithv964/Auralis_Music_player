@@ -117,7 +117,7 @@ function parseAndValidatePlaylistUrl(rawUrl) {
 
   // Spotify
   if (host === 'open.spotify.com') {
-    const match = parsed.pathname.match(/^\/playlist\/([A-Za-z0-9]{15,30})\/?$/);
+    const match = parsed.pathname.match(/^(?:\/intl-[a-z-]+)?\/playlist\/([A-Za-z0-9]{15,30})\/?$/);
     if (!match) {
       throw new ImportError(
         'Invalid Spotify playlist URL. Expected https://open.spotify.com/playlist/<id>.',

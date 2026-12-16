@@ -39,6 +39,10 @@ test('parseAndValidatePlaylistUrl enforces HTTPS allowlist and blocks SSRF targe
   const sp = parseAndValidatePlaylistUrl('https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M');
   assert.equal(sp.provider, 'spotify');
 
+  const spIntl = parseAndValidatePlaylistUrl('https://open.spotify.com/intl-en/playlist/3z1w9ns2VC46L9w5zDEbqa?si=abc123');
+  assert.equal(spIntl.provider, 'spotify');
+  assert.equal(spIntl.playlistId, '3z1w9ns2VC46L9w5zDEbqa');
+
   const saavn = parseAndValidatePlaylistUrl('https://www.jiosaavn.com/s/playlist/user/my-hits/AbCdEfGh12');
   assert.equal(saavn.provider, 'jiosaavn');
 
@@ -292,6 +296,37 @@ test('Spotify PKCE OAuth enforces state CSRF, expiration, token redaction, 401/4
     const stB = getSpotifyConnectionStatus('userB');
     assert.equal(stA.connected, true);
     assert.equal(stB.connected, false); // Strict per-user isolation
+
+    // Supports current Spotify /playlists/{id}/items endpoint shape
+    const spPlaylist = await fetchSpotifyPlaylistViaOAuth('userA', '3z1w9ns2VC46L9w5zDEbqa', {
+      fetchImpl: async (url) => {
+        if (url.includes('/items?')) {
+          return new Response(
+            JSON.stringify({
+              items: [
+                {
+                  item: {
+                    id: 'sp1',
+                    type: 'track',
+                    name: 'Pesamale',
+                    artists: [{ name: 'Siri Xander' }],
+                    album: { name: 'Pesamale - Single' },
+                    duration_ms: 178000,
+                    external_ids: { isrc: 'IN123' },
+                  },
+                },
+              ],
+              next: null,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ name: 'My Spotify List', description: 'Desc' }), { status: 200 });
+      },
+    });
+    assert.equal(spPlaylist.sourceName, 'My Spotify List');
+    assert.equal(spPlaylist.items.length, 1);
+    assert.equal(spPlaylist.items[0].title, 'Pesamale');
 
     // Expired/revoked token (401) automatically disconnects cleanly
     await assert.rejects(

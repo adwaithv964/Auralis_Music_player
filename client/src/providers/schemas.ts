@@ -204,6 +204,28 @@ export const ShelfMoreResponseSchema = z.object({
 
 export type ShelfMoreResponse = z.infer<typeof ShelfMoreResponseSchema>;
 
+export const MoodShelvesResponseSchema = z.object({
+  language: z.string(),
+  mood: z.string(),
+  tracks: z.array(TrackSchema).default([]),
+  fetchedAt: z.number(),
+  ttlSec: z.number().default(21600),
+});
+
+export type MoodShelvesResponse = z.infer<typeof MoodShelvesResponseSchema>;
+
+export const ArtistDetailsResponseSchema = z.object({
+  artist: DiscoveryArtistSchema.extend({
+    followerCount: z.number().optional(),
+    dominantLanguage: z.string().optional(),
+    availableLanguages: z.array(z.string()).optional(),
+  }).nullable(),
+  topSongs: z.array(TrackSchema).default([]),
+  similarArtists: z.array(z.object({ id: z.string(), name: z.string() })).default([]),
+});
+
+export type ArtistDetailsResponse = z.infer<typeof ArtistDetailsResponseSchema>;
+
 export const AlbumDetailsSchema = z.object({
   id: z.string(),
   title: z.string(),

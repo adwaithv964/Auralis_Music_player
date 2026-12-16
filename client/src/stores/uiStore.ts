@@ -118,6 +118,7 @@ interface UiState {
   shelfPagination: Record<string, ShelfPaginationState>;
   homeExplore: HomeExploreState;
   moodTracks: Track[];
+  moodError: string | null;
   isLoadingCatalog: boolean;
   contextMenu: ContextMenuState | null;
   playlistModalTrack: Track | null;
@@ -156,6 +157,8 @@ interface UiState {
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const shelfMoreControllers = new Map<string, AbortController>();
 let homeExploreController: AbortController | null = null;
+let moodAbortController: AbortController | null = null;
+let moodRequestSeq = 0;
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' },
@@ -178,6 +181,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   shelfPagination: {},
   homeExplore: EMPTY_HOME_EXPLORE,
   moodTracks: [],
+  moodError: null,
   isLoadingCatalog: false,
   contextMenu: null,
   playlistModalTrack: null,
@@ -256,7 +260,17 @@ export const useUiStore = create<UiState>((set, get) => ({
     })),
 
   setMood: (mood) => {
-    set({ mood, ...(mood ? {} : { moodTracks: [] }) });
+    if (moodAbortController) {
+      moodAbortController.abort();
+      moodAbortController = null;
+    }
+    moodRequestSeq += 1;
+    set({
+      mood,
+      moodTracks: [],
+      moodError: null,
+      ...(mood ? { isLoadingCatalog: true } : {}),
+    });
     const lang = useSettingsStore.getState().language;
     void get().loadHomeData(lang, mood);
   },
@@ -284,32 +298,86 @@ export const useUiStore = create<UiState>((set, get) => ({
     const startEpoch = getApiSessionEpoch();
     const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
     const background = Boolean(options.background);
-    if (!background) {
-      set({ isLoadingCatalog: true });
-    }
-    try {
-      if (mood && mood.trim()) {
+    const trimmedMood = mood.trim();
+
+    if (trimmedMood) {
+      if (moodAbortController) {
+        moodAbortController.abort();
+      }
+      const controller = new AbortController();
+      moodAbortController = controller;
+      const mySeq = ++moodRequestSeq;
+
+      if (!background) {
+        set({ isLoadingCatalog: true, moodError: null });
+      }
+      try {
+        if (musicProvider.moodShelves) {
+          const moodRes = await musicProvider.moodShelves(normLang, trimmedMood, {
+            force: options.force,
+            signal: controller.signal,
+          });
+          if (
+            controller.signal.aborted ||
+            mySeq !== moodRequestSeq ||
+            getApiSessionEpoch() !== startEpoch ||
+            get().mood.trim() !== trimmedMood
+          ) {
+            return;
+          }
+          set({
+            moodTracks: moodRes.tracks,
+            externalTracks: moodRes.tracks,
+            moodError: moodRes.tracks.length === 0 ? 'No matching tracks found for this mood right now.' : null,
+          });
+          return;
+        }
         if (musicProvider.searchAll) {
-          const agg = await musicProvider.searchAll(mood.trim(), {
+          const agg = await musicProvider.searchAll(trimmedMood, {
             language: normLang,
             types: 'songs',
             limit: 40,
+            signal: controller.signal,
           });
-          if (getApiSessionEpoch() !== startEpoch) return;
-          set({ moodTracks: agg.songs, externalTracks: agg.songs });
-        } else {
-          const searchRes = await musicProvider.search('', {
-            language: normLang,
-            mood: mood.trim(),
-            page: 0,
-            limit: 40,
-          });
-          if (getApiSessionEpoch() !== startEpoch) return;
-          set({ moodTracks: searchRes.tracks, externalTracks: searchRes.tracks });
+          if (
+            controller.signal.aborted ||
+            mySeq !== moodRequestSeq ||
+            getApiSessionEpoch() !== startEpoch
+          ) {
+            return;
+          }
+          set({ moodTracks: agg.songs, externalTracks: agg.songs, moodError: null });
         }
-        return;
+      } catch (err) {
+        if ((err as Error)?.name === 'AbortError' || controller.signal.aborted) {
+          return;
+        }
+        if (mySeq === moodRequestSeq && getApiSessionEpoch() === startEpoch) {
+          set({
+            moodTracks: [],
+            moodError: 'Could not load tracks for this mood right now.',
+          });
+        }
+      } finally {
+        if (moodAbortController === controller) {
+          moodAbortController = null;
+        }
+        if (!background && mySeq === moodRequestSeq && getApiSessionEpoch() === startEpoch) {
+          set({ isLoadingCatalog: false });
+        }
       }
+      return;
+    }
 
+    if (moodAbortController) {
+      moodAbortController.abort();
+      moodAbortController = null;
+    }
+    moodRequestSeq += 1;
+    if (!background) {
+      set({ isLoadingCatalog: true, moodError: null });
+    }
+    try {
       if (musicProvider.shelves) {
         const prev = get().shelvesData;
         const sameLang = prev?.language === normLang;
@@ -583,6 +651,11 @@ export const useUiStore = create<UiState>((set, get) => ({
       homeExploreController.abort();
       homeExploreController = null;
     }
+    if (moodAbortController) {
+      moodAbortController.abort();
+      moodAbortController = null;
+    }
+    moodRequestSeq += 1;
     if (toastTimer) {
       clearTimeout(toastTimer);
       toastTimer = null;
@@ -608,6 +681,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       shelfPagination: {},
       homeExplore: EMPTY_HOME_EXPLORE,
       moodTracks: [],
+      moodError: null,
       isLoadingCatalog: false,
       contextMenu: null,
       playlistModalTrack: null,

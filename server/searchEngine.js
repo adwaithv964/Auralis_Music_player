@@ -13,13 +13,21 @@ const SAAVN_DES_KEY = Array.from(Buffer.from('38346591'));
 /** Decodes common HTML entities */
 function decodeHtmlEntities(str) {
   if (!str) return '';
-  return str
-    .replace(/&quot;/gi, '"')
-    .replace(/&#039;|&apos;/gi, "'")
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+  let out = String(str);
+  for (let pass = 0; pass < 2; pass += 1) {
+    const next = out
+      .replace(/&quot;/gi, '"')
+      .replace(/&#0*39;|&apos;|&#x0*27;/gi, "'")
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)))
+      .replace(/&#x([0-9a-f]+);/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+    if (next === out) break;
+    out = next;
+  }
+  return out;
 }
 
 /** Strip punctuation, extra whitespace, diacritics, and normalize */

@@ -1,6 +1,8 @@
 import type {
   AggregatedSearchResult,
   AlbumDetails,
+  ArtistDetailsResponse,
+  MoodShelvesResponse,
   PlaylistDetails,
   SearchResult,
   ShelfMoreResponse,
@@ -12,6 +14,11 @@ import type {
 
 export interface ShelvesOptions {
   etag?: string | null;
+  force?: boolean;
+  signal?: AbortSignal;
+}
+
+export interface MoodShelvesOptions {
   force?: boolean;
   signal?: AbortSignal;
 }
@@ -60,5 +67,7 @@ export interface MusicProvider {
     data: ShelvesResponse | null;
   }>;
   shelvesMore?(shelf: string, options?: ShelfMoreOptions): Promise<ShelfMoreResponse>;
+  moodShelves?(language: string, mood: string, options?: MoodShelvesOptions): Promise<MoodShelvesResponse>;
+  artistDetails?(idOrName: string, language?: string, signal?: AbortSignal): Promise<ArtistDetailsResponse | null>;
   lyrics?(id: string, signal?: AbortSignal): Promise<string[] | null>;
 }

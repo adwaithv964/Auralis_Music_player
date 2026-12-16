@@ -48,11 +48,11 @@ const BROWSE_TILE_QUERIES = {
 };
 
 function upgradeImage(url = '') {
-  if (!url) return '';
+  if (!url || /artist-default|default/i.test(String(url))) return '';
   return String(url)
     .replace(/^http:\/\//i, 'https://')
     .replace(/150x150/g, '500x500')
-    .replace(/_50x50\./g, '_500x500.');
+    .replace(/([_-])50x50(\.[a-z0-9]+(?:\?.*)?)$/i, '$1500x500$2');
 }
 
 function getCache(map, key) {

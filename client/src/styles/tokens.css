@@ -20,10 +20,10 @@
   --text-secondary: rgba(239, 231, 218, 0.72);
   --text-muted: rgba(239, 231, 218, 0.56);
 
-  /* Accent (Muted Turmeric default; tracks cached album dominant tint when active) */
-  --accent: #D9A441;
+  /* Accent (Sage default; tracks cached album dominant tint when "Follow artwork" is selected) */
+  --accent: #82AD78;
   --accent-ink: #14110F;
-  --accent-tint: rgba(217, 164, 65, 0.14);
+  --accent-tint: rgba(130, 173, 120, 0.14);
   --now-tint: #231C16;
 
   /* Semantic */
@@ -108,9 +108,9 @@
   --text-secondary: rgba(20, 17, 15, 0.72);
   --text-muted: rgba(20, 17, 15, 0.56);
 
-  --accent: #A47218;
+  --accent: #426E3B;
   --accent-ink: #F6F1E8;
-  --accent-tint: rgba(164, 114, 24, 0.12);
+  --accent-tint: rgba(66, 110, 59, 0.12);
   --now-tint: #E5DCCD;
 }
 
