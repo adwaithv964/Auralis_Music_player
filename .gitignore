@@ -11,3 +11,24 @@ build/
 
 # youtubei.js runtime player script cache (generated at startup, ~2.4MB each)
 *-player-script.js
+
+.agents/
+.auralis-iteration-2-backups/
+templates/
+docs/
+
+AGENTS.addendum.md
+AGENTS.iteration-2.addendum.md
+AGENTS.md
+apply-patch.ps1
+AURALIS_ITERATION_2_README.md
+auralis-iteration-2-skills.zip
+auralis-next-skill.zip
+auralis-rebuild-kit-v2.zip
+auralis-skills-patch-v3.zip
+GEMINI.md
+INSTALL_AURALIS_ITERATION_2.txt
+install-iteration-2.ps1
+install.ps1
+README.md
+START_HERE_PROMPT.md

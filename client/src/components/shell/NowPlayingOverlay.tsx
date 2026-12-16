@@ -95,9 +95,232 @@ export function NowPlayingOverlay() {
     status: 'unavailable',
     lines: null,
   });
-  const touchStartY = useRef<number | null>(null);
+  const sheetRef = useRef<HTMLDivElement>(null);
+  const sleeveRef = useRef<HTMLDivElement>(null);
+  const closeRef = useRef<() => void>(() => {});
+  const isClosingRef = useRef(false);
 
   const isOpen = mobileNowOpen || fullscreenNowOpen;
+  const close = () => {
+    setVideoTheater(false);
+    setMobileNowOpen(false);
+    setFullscreenNowOpen(false);
+  };
+
+  useEffect(() => {
+    closeRef.current = close;
+  });
+
+  // Prevent browser pull-to-refresh only while the Now Playing overlay is open.
+  useEffect(() => {
+    if (!isOpen || !currentTrack) return;
+    const html = document.documentElement;
+    const body = document.body;
+    const prevHtmlOverscroll = html.style.overscrollBehaviorY;
+    const prevBodyOverscroll = body.style.overscrollBehaviorY;
+    html.style.overscrollBehaviorY = 'contain';
+    body.style.overscrollBehaviorY = 'contain';
+
+    const sheet = sheetRef.current;
+    let touchState: { startY: number; lastY: number } | null = null;
+
+    const hasScrollableOffset = (target: EventTarget | null, boundary: HTMLElement): boolean => {
+      let el = target instanceof HTMLElement ? target : null;
+      while (el) {
+        if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight) {
+          return true;
+        }
+        if (el === boundary) break;
+        el = el.parentElement;
+      }
+      return boundary.scrollTop > 0;
+    };
+
+    const onSheetTouchStart = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (e.touches.length !== 1 || !touch) {
+        touchState = null;
+        return;
+      }
+      touchState = { startY: touch.clientY, lastY: touch.clientY };
+    };
+
+    const onSheetTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (!sheet || !touchState || e.touches.length !== 1 || !touch) return;
+      if (e.target instanceof Element && e.target.closest('input, textarea, select, [role="slider"]')) {
+        return;
+      }
+      const y = touch.clientY;
+      const dyFromStart = y - touchState.startY;
+      const dyStep = y - touchState.lastY;
+      touchState.lastY = y;
+      if ((dyFromStart > 4 || dyStep > 4) && !hasScrollableOffset(e.target, sheet) && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+
+    const onSheetTouchEnd = () => {
+      touchState = null;
+    };
+
+    if (sheet) {
+      sheet.addEventListener('touchstart', onSheetTouchStart, { passive: true });
+      sheet.addEventListener('touchmove', onSheetTouchMove, { passive: false });
+      sheet.addEventListener('touchend', onSheetTouchEnd, { passive: true });
+      sheet.addEventListener('touchcancel', onSheetTouchEnd, { passive: true });
+    }
+
+    return () => {
+      html.style.overscrollBehaviorY = prevHtmlOverscroll;
+      body.style.overscrollBehaviorY = prevBodyOverscroll;
+      if (sheet) {
+        sheet.removeEventListener('touchstart', onSheetTouchStart);
+        sheet.removeEventListener('touchmove', onSheetTouchMove);
+        sheet.removeEventListener('touchend', onSheetTouchEnd);
+        sheet.removeEventListener('touchcancel', onSheetTouchEnd);
+      }
+    };
+  }, [isOpen, currentTrack]);
+
+  // Allow swiping down only from the art image to smoothly drag and dismiss the sheet.
+  useEffect(() => {
+    const sheet = sheetRef.current;
+    const sleeve = sleeveRef.current;
+    if (!isOpen || !currentTrack || tab !== 'art' || videoTheater || !sheet || !sleeve) return;
+
+    let animTimer: number | null = null;
+    let activeListenerCleanup: (() => void) | null = null;
+    let drag: {
+      startX: number;
+      startY: number;
+      startTime: number;
+      active: boolean;
+      rejected: boolean;
+      currentY: number;
+    } | null = null;
+
+    const clearAnimations = () => {
+      if (animTimer !== null) {
+        window.clearTimeout(animTimer);
+        animTimer = null;
+      }
+      if (activeListenerCleanup) {
+        activeListenerCleanup();
+        activeListenerCleanup = null;
+      }
+      isClosingRef.current = false;
+      sheet.style.transition = '';
+      sheet.style.transform = '';
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (isClosingRef.current || e.touches.length !== 1 || !touch || sheet.scrollTop > 2) {
+        drag = null;
+        return;
+      }
+      drag = {
+        startX: touch.clientX,
+        startY: touch.clientY,
+        startTime: performance.now(),
+        active: false,
+        rejected: false,
+        currentY: 0,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      const touch = e.touches[0];
+      if (!drag || drag.rejected || e.touches.length !== 1 || !touch) return;
+      const dx = touch.clientX - drag.startX;
+      const dy = touch.clientY - drag.startY;
+
+      if (!drag.active) {
+        if (Math.abs(dx) <= 4 && Math.abs(dy) <= 4) return;
+        if (Math.abs(dx) > Math.abs(dy) || dy <= 0 || sheet.scrollTop > 2) {
+          drag.rejected = true;
+          return;
+        }
+        drag.active = true;
+        if (animTimer !== null) {
+          window.clearTimeout(animTimer);
+          animTimer = null;
+        }
+        if (activeListenerCleanup) {
+          activeListenerCleanup();
+          activeListenerCleanup = null;
+        }
+        sheet.style.transition = 'none';
+      }
+
+      if (e.cancelable) e.preventDefault();
+      const offset = Math.max(0, dy);
+      drag.currentY = offset;
+      sheet.style.transform = `translate3d(0, ${offset}px, 0)`;
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (!drag) return;
+      const finished = drag;
+      drag = null;
+      if (!finished.active) return;
+
+      const endY = e.changedTouches[0]?.clientY;
+      const dy = typeof endY === 'number' ? Math.max(0, endY - finished.startY) : finished.currentY;
+      const elapsed = Math.max(1, performance.now() - finished.startTime);
+      const velocity = dy / elapsed;
+      const shouldClose = e.type !== 'touchcancel' && (dy > 96 || (dy > 44 && velocity > 0.45));
+      const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+
+      if (shouldClose) {
+        if (reducedMotion) {
+          clearAnimations();
+          closeRef.current();
+          return;
+        }
+        isClosingRef.current = true;
+        const finishClose = () => {
+          clearAnimations();
+          closeRef.current();
+        };
+        const onEnd = (ev: TransitionEvent) => {
+          if (ev.target === sheet && ev.propertyName === 'transform') finishClose();
+        };
+        sheet.addEventListener('transitionend', onEnd);
+        activeListenerCleanup = () => sheet.removeEventListener('transitionend', onEnd);
+        animTimer = window.setTimeout(finishClose, 360);
+        sheet.style.transition = 'transform 340ms cubic-bezier(0.22, 1, 0.36, 1)';
+        sheet.style.transform = 'translate3d(0, 100%, 0)';
+      } else {
+        if (reducedMotion) {
+          clearAnimations();
+          return;
+        }
+        const onEnd = (ev: TransitionEvent) => {
+          if (ev.target === sheet && ev.propertyName === 'transform') clearAnimations();
+        };
+        sheet.addEventListener('transitionend', onEnd);
+        activeListenerCleanup = () => sheet.removeEventListener('transitionend', onEnd);
+        animTimer = window.setTimeout(clearAnimations, 260);
+        sheet.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
+        sheet.style.transform = 'translate3d(0, 0, 0)';
+      }
+    };
+
+    sleeve.addEventListener('touchstart', onTouchStart, { passive: true });
+    sleeve.addEventListener('touchmove', onTouchMove, { passive: false });
+    sleeve.addEventListener('touchend', onTouchEnd, { passive: true });
+    sleeve.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+    return () => {
+      sleeve.removeEventListener('touchstart', onTouchStart);
+      sleeve.removeEventListener('touchmove', onTouchMove);
+      sleeve.removeEventListener('touchend', onTouchEnd);
+      sleeve.removeEventListener('touchcancel', onTouchEnd);
+      clearAnimations();
+    };
+  }, [isOpen, currentTrack, tab, videoTheater]);
   const lyrics =
     currentTrack?.id && lyricsState.trackId === currentTrack.id ? lyricsState.lines : null;
   const lyricsStatus =
@@ -150,12 +373,6 @@ export function NowPlayingOverlay() {
 
   if (!isOpen || !currentTrack) return null;
 
-  const close = () => {
-    setVideoTheater(false);
-    setMobileNowOpen(false);
-    setFullscreenNowOpen(false);
-  };
-
   const isPlaying = status === 'playing';
   const isFav = favorites.includes(currentTrack.id);
   const nextUp = [
@@ -165,21 +382,12 @@ export function NowPlayingOverlay() {
 
   return (
     <div
+      ref={sheetRef}
       className={styles.sheet}
       data-theater-active={tab === 'video' && videoTheater ? 'true' : undefined}
       role="dialog"
       aria-modal="true"
       aria-label="Now Playing"
-      onTouchStart={(e) => {
-        touchStartY.current = e.touches[0]?.clientY ?? null;
-      }}
-      onTouchEnd={(e) => {
-        const endY = e.changedTouches[0]?.clientY ?? null;
-        if (!videoTheater && touchStartY.current !== null && endY !== null && endY - touchStartY.current > 90) {
-          close();
-        }
-        touchStartY.current = null;
-      }}
     >
       <div className={styles.topBar}>
         <button type="button" className={styles.iconBtn} onClick={close} aria-label="Collapse Now Playing">
@@ -287,7 +495,7 @@ export function NowPlayingOverlay() {
           </div>
         ) : (
           <>
-            <div className={styles.sleeve}>
+            <div ref={sleeveRef} className={styles.sleeve}>
               <TrackArtwork
                 src={currentTrack.artworkUrl ? artLarge(currentTrack.artworkUrl) : ''}
                 alt={cleanTrackTitle(currentTrack.title)}
