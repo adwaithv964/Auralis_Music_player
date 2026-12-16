@@ -10,6 +10,7 @@ import { SettingsPage } from '../../pages/SettingsPage';
 import { useAuth } from '../../context/useAuth';
 import { migrateLegacyClientState } from '../../persistence/migrate';
 import { toOwnerKey } from '../../persistence/identitySession';
+import { initListenTracker } from '../../recs/listenTracker';
 import { api, getApiSessionEpoch } from '../../services/api';
 import { useLibraryStore, usePlaybackClockStore, usePlayerStore, useSettingsStore, useUiStore } from '../../stores';
 import { DEFAULT_ALBUM_PALETTE, extractAlbumPalette } from '../../utils/artwork';
@@ -33,6 +34,7 @@ export function AppShell() {
   const syncFromHash = useUiStore((s) => s.syncFromHash);
   const navigate = useUiStore((s) => s.navigate);
   const loadHomeData = useUiStore((s) => s.loadHomeData);
+  const loadPickedForYou = useUiStore((s) => s.loadPickedForYou);
   const showToast = useUiStore((s) => s.showToast);
 
   const theme = useSettingsStore((s) => s.theme);
@@ -78,8 +80,9 @@ export function AppShell() {
     };
   }, [showToast]);
 
-  // Sync hash navigation + wire engine toast messages
+  // Sync hash navigation + wire engine toast messages + listen tracker
   useEffect(() => {
+    initListenTracker();
     syncFromHash();
     const onHash = () => syncFromHash();
     window.addEventListener('hashchange', onHash);
@@ -128,14 +131,18 @@ export function AppShell() {
         // non-fatal on offline / preview boot
       }
       if (active && getApiSessionEpoch() === startEpoch) {
-        await loadHomeData(useSettingsStore.getState().language, '', { force: true });
+        const curLang = useSettingsStore.getState().language;
+        await Promise.all([
+          loadHomeData(curLang, '', { force: true }),
+          loadPickedForYou(curLang, { force: true }),
+        ]);
       }
     };
     void init();
     return () => {
       active = false;
     };
-  }, [currentUser?.id, hydrateFromBootstrap, hydrateSettings, loadHomeData, setPlaylists]);
+  }, [currentUser?.id, hydrateFromBootstrap, hydrateSettings, loadHomeData, loadPickedForYou, setPlaylists]);
 
   // Listen to OS theme preference when theme === 'system'
   useEffect(() => {

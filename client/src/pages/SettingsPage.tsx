@@ -64,6 +64,7 @@ export function SettingsPage() {
   const defaultRightPanel = useSettingsStore((s) => s.defaultRightPanel);
   const defaultSidebarCollapsed = useSettingsStore((s) => s.defaultSidebarCollapsed);
   const language = useSettingsStore((s) => s.language);
+  const historyPaused = useSettingsStore((s) => s.historyPaused);
   const crossfadeSec = useSettingsStore((s) => s.crossfadeSec);
   const gapless = useSettingsStore((s) => s.gapless);
   const rememberAlbumPreset = useSettingsStore((s) => s.rememberAlbumPreset);
@@ -72,6 +73,8 @@ export function SettingsPage() {
   const appVersion = useSettingsStore((s) => s.appVersion);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
   const setSleepTimer = useSettingsStore((s) => s.setSleepTimer);
+  const resetPickedForYou = useUiStore((s) => s.resetPickedForYou);
+  const clearRecommendationData = useUiStore((s) => s.clearRecommendationData);
 
   return (
     <div className={styles.page}>
@@ -323,6 +326,57 @@ export function SettingsPage() {
                 );
               })}
             </div>
+          </div>
+        </section>
+
+        {/* Listening & Recommendations */}
+        <section className={styles.settingsCard} aria-label="Listening and recommendations">
+          <h2 className={styles.settingsCardTitle}>Listening &amp; Recommendations</h2>
+
+          <div className={styles.settingRow}>
+            <span>Pause listening history</span>
+            <button
+              type="button"
+              className={`${styles.chip} ${historyPaused ? styles.chipActive : ''}`}
+              aria-pressed={historyPaused}
+              onClick={() => {
+                const next = !historyPaused;
+                updateSettings({ historyPaused: next });
+                showToast(next ? 'Listening history paused' : 'Listening history resumed');
+              }}
+            >
+              {historyPaused ? 'Paused' : 'Active'}
+            </button>
+          </div>
+
+          <div className={styles.settingRow}>
+            <span>Refresh personalized shelf</span>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => {
+                void resetPickedForYou().then(() => {
+                  showToast('Picked for you reset');
+                });
+              }}
+            >
+              Reset Picked for you
+            </button>
+          </div>
+
+          <div className={styles.settingRow}>
+            <span>Local taste profile &amp; events</span>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => {
+                void clearRecommendationData().then(() => {
+                  showToast('Cleared your recommendation data');
+                });
+              }}
+            >
+              Clear my recommendation data
+            </button>
           </div>
         </section>
 

@@ -2,6 +2,17 @@ import { create } from 'zustand';
 import { auralisEngine } from '../engine/AudioEngine';
 import { musicProvider } from '../providers/jiosaavn';
 import type { ShelvesResponse, Track, TrendingResponse } from '../providers/schemas';
+import {
+  clearUserRecommendationData,
+  recordLikeSignal,
+} from '../recs/listenTracker';
+import { devRecLog, resolveRecUserId } from '../recs/identity';
+import {
+  clearUserCachedPicks,
+  computePickedForYou,
+  hideTrackFromRecommendations,
+} from '../recs/recsService';
+import type { PickedForYouResult } from '../recs/types';
 import { api, getApiSessionEpoch } from '../services/api';
 import { trackPlayEvent } from '../services/events';
 import { useLibraryStore } from './libraryStore';
@@ -119,6 +130,10 @@ interface UiState {
   homeExplore: HomeExploreState;
   moodTracks: Track[];
   moodError: string | null;
+  pickedResult: PickedForYouResult | null;
+  pickedPending: PickedForYouResult | null;
+  pickedLoading: boolean;
+  pickedHovering: boolean;
   isLoadingCatalog: boolean;
   contextMenu: ContextMenuState | null;
   playlistModalTrack: Track | null;
@@ -149,6 +164,12 @@ interface UiState {
   ) => Promise<void>;
   loadMoreShelf: (shelfName: string, language: string) => Promise<void>;
   loadMoreHomeExplore: (language: string) => Promise<void>;
+  loadPickedForYou: (language: string, options?: { force?: boolean; background?: boolean }) => Promise<void>;
+  setPickedHovering: (hovering: boolean) => void;
+  applyPendingPicked: () => void;
+  markNotInterested: (track: Track) => void;
+  resetPickedForYou: () => Promise<void>;
+  clearRecommendationData: () => Promise<void>;
   resetUiForIdentity: (options?: { resetRoute?: boolean }) => void;
   playTrackList: (tracks: Track[], startTrack: Track) => Promise<void>;
   toggleFavorite: (track: Track) => Promise<void>;
@@ -158,7 +179,9 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const shelfMoreControllers = new Map<string, AbortController>();
 let homeExploreController: AbortController | null = null;
 let moodAbortController: AbortController | null = null;
+let pickedAbortController: AbortController | null = null;
 let moodRequestSeq = 0;
+let pickedRequestSeq = 0;
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' },
@@ -182,6 +205,10 @@ export const useUiStore = create<UiState>((set, get) => ({
   homeExplore: EMPTY_HOME_EXPLORE,
   moodTracks: [],
   moodError: null,
+  pickedResult: null,
+  pickedPending: null,
+  pickedLoading: false,
+  pickedHovering: false,
   isLoadingCatalog: false,
   contextMenu: null,
   playlistModalTrack: null,
@@ -647,7 +674,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       ctrl.abort();
     }
     shelfMoreControllers.clear();
-    if (homeExploreController) {
+      if (homeExploreController) {
       homeExploreController.abort();
       homeExploreController = null;
     }
@@ -655,7 +682,12 @@ export const useUiStore = create<UiState>((set, get) => ({
       moodAbortController.abort();
       moodAbortController = null;
     }
+    if (pickedAbortController) {
+      pickedAbortController.abort();
+      pickedAbortController = null;
+    }
     moodRequestSeq += 1;
+    pickedRequestSeq += 1;
     if (toastTimer) {
       clearTimeout(toastTimer);
       toastTimer = null;
@@ -682,6 +714,10 @@ export const useUiStore = create<UiState>((set, get) => ({
       homeExplore: EMPTY_HOME_EXPLORE,
       moodTracks: [],
       moodError: null,
+      pickedResult: null,
+      pickedPending: null,
+      pickedLoading: false,
+      pickedHovering: false,
       isLoadingCatalog: false,
       contextMenu: null,
       playlistModalTrack: null,
@@ -692,6 +728,114 @@ export const useUiStore = create<UiState>((set, get) => ({
     }
   },
 
+  loadPickedForYou: async (language, options = {}) => {
+    const startEpoch = getApiSessionEpoch();
+    const userId = resolveRecUserId();
+    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const background = Boolean(options.background);
+
+    if (pickedAbortController) {
+      pickedAbortController.abort();
+    }
+    const ctrl = new AbortController();
+    pickedAbortController = ctrl;
+    const mySeq = ++pickedRequestSeq;
+
+    if (!background) {
+      set({ pickedLoading: true });
+    }
+    devRecLog('loadPickedForYou start', { userId, normLang, startEpoch, mySeq, background });
+
+    try {
+      const result = await computePickedForYou({
+        userId,
+        language: normLang,
+        force: Boolean(options.force),
+        recentMood: get().mood,
+        signal: ctrl.signal,
+      });
+      devRecLog('loadPickedForYou computed', {
+        source: result.source,
+        tracks: result.tracks.length,
+        aborted: ctrl.signal.aborted,
+        seqMatch: mySeq === pickedRequestSeq,
+        epochMatch: getApiSessionEpoch() === startEpoch,
+        curEpoch: getApiSessionEpoch(),
+        startEpoch,
+        curUser: resolveRecUserId(),
+        userId,
+      });
+      if (
+        ctrl.signal.aborted ||
+        mySeq !== pickedRequestSeq ||
+        getApiSessionEpoch() !== startEpoch ||
+        resolveRecUserId() !== userId
+      ) {
+        return;
+      }
+
+      const cur = get();
+      // Never reshuffle cards while user is hovering or scrolling the section
+      if (
+        cur.pickedHovering &&
+        !options.force &&
+        cur.pickedResult &&
+        cur.pickedResult.language === normLang &&
+        cur.pickedResult.tracks.length > 0
+      ) {
+        set({ pickedPending: result });
+      } else {
+        set({ pickedResult: result, pickedPending: null });
+      }
+    } catch (err) {
+      devRecLog('loadPickedForYou catch', { err: String(err), aborted: ctrl.signal.aborted });
+      if ((err as Error)?.name === 'AbortError' || ctrl.signal.aborted) return;
+    } finally {
+      if (pickedAbortController === ctrl) {
+        pickedAbortController = null;
+      }
+      if (!background && mySeq === pickedRequestSeq && getApiSessionEpoch() === startEpoch) {
+        set({ pickedLoading: false });
+      }
+    }
+  },
+
+  setPickedHovering: (pickedHovering) => set({ pickedHovering }),
+
+  applyPendingPicked: () =>
+    set((s) => (s.pickedPending ? { pickedResult: s.pickedPending, pickedPending: null } : s)),
+
+  markNotInterested: (track) => {
+    hideTrackFromRecommendations(track);
+    set((s) => ({
+      pickedResult: s.pickedResult
+        ? { ...s.pickedResult, tracks: s.pickedResult.tracks.filter((t) => t.id !== track.id) }
+        : s.pickedResult,
+      pickedPending: s.pickedPending
+        ? { ...s.pickedPending, tracks: s.pickedPending.tracks.filter((t) => t.id !== track.id) }
+        : s.pickedPending,
+    }));
+    const lang = useSettingsStore.getState().language;
+    void get().loadPickedForYou(lang, { force: true, background: true });
+  },
+
+  resetPickedForYou: async () => {
+    const userId = resolveRecUserId();
+    await clearUserCachedPicks(userId);
+    set({ pickedResult: null, pickedPending: null });
+    const lang = useSettingsStore.getState().language;
+    await get().loadPickedForYou(lang, { force: true });
+  },
+
+  clearRecommendationData: async () => {
+    const userId = resolveRecUserId();
+    await clearUserCachedPicks(userId);
+    await clearUserRecommendationData(userId);
+    set({ pickedResult: null, pickedPending: null });
+    const lang = useSettingsStore.getState().language;
+    await get().loadPickedForYou(lang, { force: true });
+  },
+
   playTrackList: async (tracks, startTrack) => {
     if (!tracks.length) return;
     const idx = Math.max(
@@ -700,7 +844,9 @@ export const useUiStore = create<UiState>((set, get) => ({
     );
     useQueueStore.getState().setActiveList(tracks, idx);
     await auralisEngine.playTrack(startTrack);
-    api.saveHistory(startTrack);
+    if (!useSettingsStore.getState().historyPaused) {
+      api.saveHistory(startTrack);
+    }
   },
 
   toggleFavorite: async (track) => {
@@ -710,7 +856,10 @@ export const useUiStore = create<UiState>((set, get) => ({
     const isFav = prevFavs.includes(track.id);
 
     // Optimistic update + immediate toast
-    trackPlayEvent(isFav ? 'unlike' : 'like', track, 0);
+    if (!useSettingsStore.getState().historyPaused) {
+      trackPlayEvent(isFav ? 'unlike' : 'like', track, 0);
+      recordLikeSignal(track, !isFav);
+    }
     if (isFav) {
       lib.setFavorites(prevFavs.filter((id) => id !== track.id));
       lib.setLikedSongs(prevLiked.filter((s) => s.id !== track.id));
@@ -726,6 +875,12 @@ export const useUiStore = create<UiState>((set, get) => ({
       lib.setFavorites(res.favorites);
       if (Array.isArray(res.likedSongs)) {
         lib.setLikedSongs(res.likedSongs as Track[]);
+      }
+      if (!isFav) {
+        void get().loadPickedForYou(useSettingsStore.getState().language, {
+          force: true,
+          background: true,
+        });
       }
     } catch {
       lib.setFavorites(prevFavs);

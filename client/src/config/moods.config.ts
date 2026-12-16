@@ -100,9 +100,9 @@ export const MOODS_CONFIG: Record<SupportedMoodLanguage, Record<Exclude<MoodId, 
       excludeKeywords: ['lullaby', 'devotional', 'bhakti'],
     },
     sad: {
-      playlistQueries: ['Malayalam Sad Songs', 'Sushin Shyam Malayalam'],
+      playlistQueries: ['Malayalam Sad Songs', 'K. J. Yesudas Sad Songs Malayalam'],
       artistSeeds: ['K.J. Yesudas', 'KS Harisankar', 'Govind Vasantha', 'Sushin Shyam'],
-      excludeKeywords: ['party', 'dance', 'dj'],
+      excludeKeywords: ['party', 'dance', 'dj', 'illuminati'],
     },
     '90s': {
       playlistQueries: ['Malayalam 90s Hits', 'K S Chithra 90s Hits Malayalam'],

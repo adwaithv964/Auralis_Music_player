@@ -132,13 +132,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hasSessionHint) {
-      if (!isEngineTestMode()) {
+      if (!isEngineTestMode() && !currentUserRef.current) {
         setApiToken(null, refreshToken, logout, null);
         resetClientStoresForIdentity(null, { pauseAudio: false });
       }
       return;
     }
-    if (refreshAttempted.current) {
+    if (refreshAttempted.current || currentUserRef.current) {
       return;
     }
     refreshAttempted.current = true;
@@ -268,6 +268,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error(data.error || 'Registration failed');
       }
       if (authSeqRef.current !== seq) return data.user;
+      refreshAttempted.current = true;
       const prevId = currentUserRef.current?.id ?? null;
       localStorage.setItem('auralis:hasSession', '1');
       setApiToken(data.accessToken, refreshToken, logout, data.user.id);
@@ -296,6 +297,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw new Error(data.error || 'Login failed');
       }
       if (authSeqRef.current !== seq) return data.user;
+      refreshAttempted.current = true;
       const prevId = currentUserRef.current?.id ?? null;
       localStorage.setItem('auralis:hasSession', '1');
       setApiToken(data.accessToken, refreshToken, logout, data.user.id);

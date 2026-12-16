@@ -43,6 +43,7 @@ const { requireAuth, optionalAuth } = require('./middleware/auth');
 const { getShelves, getMoreShelfItems, startPrewarmScheduler } = require('./discovery/shelves');
 const { getArtistDetailsByIdOrName } = require('./discovery/artists');
 const { fetchMoodTracks } = require('./discovery/moods');
+const { generateRecommendationCandidates } = require('./discovery/recsCandidates');
 const { recordEvents, getUserPersonalizedSignals } = require('./discovery/events');
 const {
   ImportError,
@@ -1480,6 +1481,23 @@ app.get("/api/artist/:id", wrap(async (req, res) => {
   res.json(details);
 }));
 
+// Stateless personalized candidate generator (receives anonymous seeds only; never userId)
+app.post("/api/recs/candidates", wrap(async (req, res) => {
+  const body = req.body && typeof req.body === "object" ? req.body : {};
+  const payload = await generateRecommendationCandidates({
+    seedTrackIds: Array.isArray(body.seedTrackIds) ? body.seedTrackIds : [],
+    seedArtistIds: Array.isArray(body.seedArtistIds) ? body.seedArtistIds : [],
+    seedArtists: Array.isArray(body.seedArtists) ? body.seedArtists : [],
+    seedTracks: Array.isArray(body.seedTracks) ? body.seedTracks : [],
+    languages: Array.isArray(body.languages) ? body.languages : [],
+    mood: typeof body.mood === "string" ? body.mood : "",
+    hourBucket: typeof body.hourBucket === "string" ? body.hourBucket : "evening",
+    excludeIds: Array.isArray(body.excludeIds) ? body.excludeIds : [],
+  });
+  res.setHeader("Cache-Control", "private, max-age=300");
+  res.json(payload);
+}));
+
 app.post("/api/events", optionalAuth, wrap(async (req, res) => {
   const body = req.body && typeof req.body === "object" ? req.body : {};
   const events = Array.isArray(body.events) ? body.events : (body.trackId ? [body] : []);
@@ -1671,7 +1689,7 @@ app.post("/api/tracks", requireAuth, wrap(async (req, res) => {
 app.patch("/api/preferences", requireAuth, wrap(async (req, res) => {
   const allowed = [
     "theme", "accent", "glass", "crossfade", "quality", "suggestions",
-    "autoplay", "gapless", "normalize", "private", "reducedMotion",
+    "autoplay", "gapless", "normalize", "private", "historyPaused", "reducedMotion",
     "compact", "volume", "language", "shuffle", "repeat",
   ];
   const user = await withUserUpdate(req.userId, (u) => {

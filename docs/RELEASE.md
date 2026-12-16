@@ -26,7 +26,7 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 | `video_map` ([VideoMap.js](file:///c:/Projects/Music_Player/server/models/VideoMap.js)) | **New additive collection** | Caches matched official videos (`30 d`), `no_match` (`7 d`), `offsetSec`, JioSaavn native video preference, and owner overrides |
 | `youtube_quota` ([YoutubeQuota.js](file:///c:/Projects/Music_Player/server/models/YoutubeQuota.js)) | **New additive collection** | Daily UTC unit tracking enforcing the `8,000` units/day guard cleanly |
 | `User` & `Playlist` collections | **Unchanged** | Legacy `favorites`, `likedSongs`, `history`, `playlists` (`Liked Songs`, `True Bass`, `Fav`, `English Songs`), and preferences remain untouched |
-| Client IndexedDB (`auralis_rebuild_v1`) | **New additive local DB** | Migrates legacy `auralis:dsp_settings`, `eq_settings`, `lastTrack`, `lastPosition`, and `settings_v2` cleanly via [migrate.ts](file:///c:/Projects/Music_Player/client/src/persistence/migrate.ts) without deleting auth/session keys |
+| Client IndexedDB (`auralis_v1` v2) | **Additive stores (`rec_events`, `rec_profiles`)** | Preserves all existing `playback`, `settings`, `metadata_cache`, and `album_colors` stores cleanly; keyed by `rec:v1:<userId>:*` |
 
 ### New Server Endpoints (`server/index.js`)
 - `GET /api/search` (aggregated parallel search, Manglish phonetics, dedupe, strict language filter)
@@ -85,6 +85,9 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 
 ---
 
+- **v1.2.0 Personalized "Picked for you" Engine (`rebuild`):**
+  - **Stateless Server Candidate Generation:** Added `POST /api/recs/candidates` ([recsCandidates.js](file:///c:/Projects/Music_Player/server/discovery/recsCandidates.js)) accepting only anonymous seeds (never `userId`), cached for `6 h` by seed hash (`disc:recs:v1:<hash>`), querying similar/seed tracks, top artist tracks, trending/new releases, hour/mood playlists, and adjacent explore artists via `Promise.allSettled` with `6 s` timeouts.
+  - **Per-User Isolated Listen Tracking & Scoring:** Added `rec_events` and `rec_profiles` stores in [db.ts](file:///c:/Projects/Music_Player/client/src/persistence/db.ts) (`DB_VERSION: 2`, backward-compatible), 30-day decay + `eventSignal`/`buildProfile`/`score`/MMR re-ranking (max 2/artist, max 1/album, 0 repeated covers, 70/20/10 mix with daily seeded tie-break) in a Web Worker / idle callback, strict `rec:v1:<userId>:*` isolation (plus stable guest ID), cold-start fallback ladder, ErrorBoundary, hover-freeze guard, `"Not interested"` card menu action, and Settings privacy controls (`Pause listening history`, `Reset Picked for you`, `Clear my recommendation data`).
 - **v1.1.0 Home Discovery & Artist Feed Fixes (`rebuild`):**
   - **Real Artist Photos:** Curated per-language artist lists now resolve directly via JioSaavn `search.getArtistResults` (upgraded to `500x500`, rejecting `artist-default` / `default` placeholders, never derived from song/album covers), cached for `7 d` under versioned `v2` keys (`disc:artist:v2:*`, `auralis:artist:v2:*`), with lazy-loaded circular gradient initials avatars and `GET /api/artist/:id` navigation.
   - **Curated Playlist-Backed Mood Engine:** Replaced keyword-based mood search with `moods.config` + `GET /api/shelves/mood` backed by `search.getPlaylistResults` and `playlist.getDetails` (plus `artistSeeds` top-up below 6 tracks), strict language/year-range (`1990–1999` for `90s`, retaining yearless tracks only from 90s-specific playlists), junk/compilation filtering, cover/title dedupe, HTML entity decoding, `AbortController` chip-switch cancellation, and versioned `6 h` `mood:v2:*` caching.

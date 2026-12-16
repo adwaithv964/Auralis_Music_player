@@ -82,6 +82,7 @@ const UserSchema = new mongoose.Schema({
     gapless:       { type: Boolean, default: true },
     normalize:     { type: Boolean, default: true },
     private:       { type: Boolean, default: false },
+    historyPaused: { type: Boolean, default: false },
     reducedMotion: { type: Boolean, default: false },
     compact:       { type: Boolean, default: false },
     volume:        { type: Number,  default: 62 },

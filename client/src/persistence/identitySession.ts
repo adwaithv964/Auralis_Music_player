@@ -1,4 +1,6 @@
 import { auralisEngine } from '../engine/AudioEngine';
+import { resetListenTrackerForIdentity } from '../recs/listenTracker';
+import { abortAndResetRecsForIdentity } from '../recs/recsService';
 import { bumpApiSessionEpoch } from '../services/api';
 import { discardQueuedEvents } from '../services/events';
 import { useLibraryStore } from '../stores/libraryStore';
@@ -36,6 +38,8 @@ export function resetClientStoresForIdentity(
 
   bumpApiSessionEpoch();
   discardQueuedEvents();
+  abortAndResetRecsForIdentity();
+  resetListenTrackerForIdentity();
 
   if (pauseAudio && auralisEngine.isPlaying()) {
     auralisEngine.pause();

@@ -10,6 +10,7 @@ export function ContextMenu() {
   const openPlaylistModal = useUiStore((s) => s.openPlaylistModal);
   const showToast = useUiStore((s) => s.showToast);
   const toggleFavorite = useUiStore((s) => s.toggleFavorite);
+  const markNotInterested = useUiStore((s) => s.markNotInterested);
   const favorites = useLibraryStore((s) => s.favorites);
   const playlists = useLibraryStore((s) => s.playlists);
   const setPlaylists = useLibraryStore((s) => s.setPlaylists);
@@ -116,6 +117,18 @@ export function ContextMenu() {
         }}
       >
         {isFav ? 'Remove from Liked Songs' : 'Save to Liked Songs'}
+      </button>
+      <button
+        type="button"
+        className={styles.menuItem}
+        role="menuitem"
+        onClick={() => {
+          markNotInterested(track);
+          showToast('Got it — we will recommend fewer like this');
+          close();
+        }}
+      >
+        Not interested
       </button>
       {playlistId && (
         <button

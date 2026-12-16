@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../../context/useAuth';
 import { useUiStore } from '../../stores';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, SearchIcon, UserIcon } from '../ui/Icons';
+import { CloseIcon, SearchIcon, UserIcon } from '../ui/Icons';
 import styles from './TopBar.module.css';
 
 export function TopBar() {
@@ -38,27 +38,6 @@ export function TopBar() {
 
   return (
     <header className={styles.topBar} aria-label="Workspace navigation">
-      <div className={styles.navGroup}>
-        <button
-          type="button"
-          className={styles.navBtn}
-          aria-label="Go back"
-          title="Back"
-          onClick={() => window.history.back()}
-        >
-          <ChevronLeftIcon size={18} />
-        </button>
-        <button
-          type="button"
-          className={styles.navBtn}
-          aria-label="Go forward"
-          title="Forward"
-          onClick={() => window.history.forward()}
-        >
-          <ChevronRightIcon size={18} />
-        </button>
-      </div>
-
       {route.page !== 'search' ? (
         <div className={styles.searchWrap}>
           <span className={styles.searchIcon} aria-hidden="true">

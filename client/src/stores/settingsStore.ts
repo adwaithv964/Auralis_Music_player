@@ -75,6 +75,7 @@ export interface SettingsState {
   defaultRightPanel: DefaultRightPanelMode;
   defaultSidebarCollapsed: boolean;
   language: string;
+  historyPaused: boolean;
   volume: number;
   muted: boolean;
   crossfadeSec: number;
@@ -163,6 +164,7 @@ interface PersistedAppearance {
   defaultRightPanel?: DefaultRightPanelMode;
   defaultSidebarCollapsed?: boolean;
   language?: string;
+  historyPaused?: boolean;
 }
 
 function appearanceKey(ownerId: string | null): string | null {
@@ -201,6 +203,7 @@ function writeAppearanceToLs(ownerId: string | null, st: SettingsState): void {
       defaultRightPanel: st.defaultRightPanel,
       defaultSidebarCollapsed: st.defaultSidebarCollapsed,
       language: st.language,
+      historyPaused: st.historyPaused,
     };
     localStorage.setItem(key, JSON.stringify(payload));
   } catch {
@@ -248,6 +251,7 @@ const DEFAULT_SETTINGS_VALUES = {
   defaultRightPanel: 'now' as DefaultRightPanelMode,
   defaultSidebarCollapsed: false,
   language: 'Malayalam',
+  historyPaused: false,
   volume: 62,
   muted: false,
   crossfadeSec: 0,
@@ -291,6 +295,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const remotePatch: Record<string, unknown> = {};
       if (partial.theme !== undefined) remotePatch.theme = st.theme;
       if (partial.language !== undefined) remotePatch.language = st.language;
+      if (partial.historyPaused !== undefined) remotePatch.historyPaused = st.historyPaused;
       if (partial.volume !== undefined) remotePatch.volume = st.volume;
       if (partial.crossfadeSec !== undefined) remotePatch.crossfade = st.crossfadeSec;
       if (partial.gapless !== undefined) remotePatch.gapless = st.gapless;
@@ -410,6 +415,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       defaultRightPanel: saved.defaultRightPanel ?? DEFAULT_SETTINGS_VALUES.defaultRightPanel,
       defaultSidebarCollapsed: saved.defaultSidebarCollapsed ?? DEFAULT_SETTINGS_VALUES.defaultSidebarCollapsed,
       language: saved.language ?? DEFAULT_SETTINGS_VALUES.language,
+      historyPaused: saved.historyPaused ?? DEFAULT_SETTINGS_VALUES.historyPaused,
     }));
   },
 
@@ -446,6 +452,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           : state.theme);
       const remoteLang = normalizeUiLanguage(mongoPrefs?.language);
       const language = savedLs.language || remoteLang || state.language;
+      const historyPaused =
+        savedLs.historyPaused ??
+        (typeof mongoPrefs?.historyPaused === 'boolean' ? mongoPrefs.historyPaused : state.historyPaused);
       const volume = typeof mongoPrefs?.volume === 'number' ? mongoPrefs.volume : state.volume;
       const crossfadeSec =
         typeof mongoPrefs?.crossfade === 'number'
@@ -475,6 +484,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         accentMode,
         useAlbumTint,
         language,
+        historyPaused,
         volume,
         crossfadeSec,
         gapless,

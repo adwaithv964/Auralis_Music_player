@@ -1,13 +1,15 @@
 import type { StreamQuality, Track } from '../providers/schemas';
 
 const DB_NAME = 'auralis_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   PLAYBACK: 'playback',
   SETTINGS: 'settings',
   METADATA_CACHE: 'metadata_cache',
   ALBUM_COLORS: 'album_colors',
+  REC_EVENTS: 'rec_events',
+  REC_PROFILES: 'rec_profiles',
 } as const;
 
 const METADATA_CACHE_MAX = 200;
@@ -68,6 +70,12 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORES.ALBUM_COLORS)) {
         const colorStore = db.createObjectStore(STORES.ALBUM_COLORS, { keyPath: 'url' });
         colorStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.REC_EVENTS)) {
+        db.createObjectStore(STORES.REC_EVENTS);
+      }
+      if (!db.objectStoreNames.contains(STORES.REC_PROFILES)) {
+        db.createObjectStore(STORES.REC_PROFILES);
       }
     };
 
@@ -217,6 +225,89 @@ export async function saveAlbumColorToDb(entry: AlbumColorEntry): Promise<void> 
   try {
     await idbPut(STORES.ALBUM_COLORS, entry);
     await trimStoreByIndex(STORES.ALBUM_COLORS, 'updatedAt', ALBUM_COLORS_MAX);
+  } catch {
+    // Non-fatal
+  }
+}
+
+function idbDelete(storeName: string, key: IDBValidKey): Promise<void> {
+  return openDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).delete(key);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      }),
+  );
+}
+
+export async function loadRecEventsFromDb<T>(storageKey: string): Promise<T[] | null> {
+  try {
+    return await idbGet<T[]>(STORES.REC_EVENTS, storageKey);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRecEventsToDb<T>(storageKey: string, events: T[]): Promise<void> {
+  try {
+    await idbPut(STORES.REC_EVENTS, events, storageKey);
+  } catch {
+    // Fallback handled in memory by caller
+  }
+}
+
+export async function deleteRecEventsFromDb(storageKey: string): Promise<void> {
+  try {
+    await idbDelete(STORES.REC_EVENTS, storageKey);
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function loadRecProfileFromDb<T>(storageKey: string): Promise<T | null> {
+  try {
+    return await idbGet<T>(STORES.REC_PROFILES, storageKey);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveRecProfileToDb<T>(storageKey: string, profile: T): Promise<void> {
+  try {
+    await idbPut(STORES.REC_PROFILES, profile, storageKey);
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function deleteRecProfileFromDb(storageKey: string): Promise<void> {
+  try {
+    await idbDelete(STORES.REC_PROFILES, storageKey);
+  } catch {
+    // Non-fatal
+  }
+}
+
+export async function deleteMetadataCacheByPrefix(prefix: string): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORES.METADATA_CACHE, 'readwrite');
+      const store = tx.objectStore(STORES.METADATA_CACHE);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) return;
+        if (typeof cursor.key === 'string' && cursor.key.startsWith(prefix)) {
+          cursor.delete();
+        }
+        cursor.continue();
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
   } catch {
     // Non-fatal
   }

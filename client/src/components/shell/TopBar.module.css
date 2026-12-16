@@ -12,34 +12,6 @@
   border-bottom: 1px solid var(--border-hairline);
 }
 
-.navGroup {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.navBtn {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 1px solid var(--border-hairline);
-  background: var(--bg-base);
-  color: var(--text-primary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  transition: background var(--motion-fast) var(--ease-out),
-    border-color var(--motion-fast) var(--ease-out);
-}
-
-.navBtn:hover,
-.navBtn:focus-visible {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-strong);
-  outline: var(--focus-ring);
-}
-
 .searchWrap {
   position: relative;
   flex: 1;
@@ -196,9 +168,6 @@
   .topBar {
     margin: 0 -14px 14px;
     padding: 10px 14px;
-  }
-  .navGroup {
-    display: none;
   }
   .mobileBrandBtn {
     display: inline-flex;

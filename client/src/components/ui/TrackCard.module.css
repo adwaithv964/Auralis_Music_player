@@ -78,10 +78,35 @@
   transform: translateY(0);
 }
 
+.menuFab {
+  position: absolute;
+  top: var(--space-1);
+  right: var(--space-1);
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--border-hairline);
+  background: rgba(20, 17, 15, 0.72);
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-out);
+}
+
+.card:hover .menuFab,
+.card:focus-within .menuFab {
+  opacity: 1;
+}
+
 @media (hover: none), (pointer: coarse) {
   .playFab {
     opacity: 0.94;
     transform: translateY(0);
+  }
+  .menuFab {
+    opacity: 0.92;
   }
 }
 
@@ -131,6 +156,15 @@
   font-size: var(--text-xs);
   color: var(--text-secondary);
   line-height: var(--leading-ml);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.reason {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: var(--leading-ui);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

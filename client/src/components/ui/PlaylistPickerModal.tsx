@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { recordPlaylistAddSignal } from '../../recs/listenTracker';
 import { api } from '../../services/api';
 import { useLibraryStore, useUiStore } from '../../stores';
 import { CloseIcon } from './Icons';
@@ -20,6 +21,7 @@ export function PlaylistPickerModal() {
     setBusy(true);
     try {
       const res = await api.addToPlaylist(playlistId, track);
+      recordPlaylistAddSignal(track);
       setPlaylists(playlists.map((p) => (p.id === playlistId ? res.playlist : p)));
       showToast(`Added "${track.title}" to playlist`);
       close();
@@ -37,6 +39,7 @@ export function PlaylistPickerModal() {
     try {
       const created = await api.createPlaylist({ name: newName.trim() });
       const added = await api.addToPlaylist(created.playlist.id, track);
+      recordPlaylistAddSignal(track);
       setPlaylists([added.playlist, ...playlists]);
       setNewName('');
       showToast(`Created "${added.playlist.name}" and added track`);

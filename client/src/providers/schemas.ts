@@ -328,6 +328,29 @@ export const PlaylistImportCommitResponseSchema = z.object({
 
 export type PlaylistImportCommitResponse = z.infer<typeof PlaylistImportCommitResponseSchema>;
 
+export const RecCandidateSchema = TrackSchema.extend({
+  artistIds: z.array(z.string()).default([]),
+  artists: z.array(z.string()).default([]),
+  albumId: z.string().default(''),
+  playCount: z.coerce.number().nonnegative().default(0),
+  releaseDate: z.string().default(''),
+  year: z.union([z.string(), z.number()]).optional(),
+  seedScore: z.number().default(0),
+  moodTags: z.array(z.string()).default([]),
+  sourceTags: z.array(z.string()).default([]),
+});
+
+export type RecCandidate = z.infer<typeof RecCandidateSchema>;
+
+export const RecsCandidatesResponseSchema = z.object({
+  seedHash: z.string().default(''),
+  candidates: z.array(z.unknown()).default([]),
+  count: z.number().default(0),
+  generatedAt: z.number().default(0),
+});
+
+export type RecsCandidatesResponse = z.infer<typeof RecsCandidatesResponseSchema>;
+
 export const PreferencesSchema = z.object({
   theme: z.string().default('dark'),
   accent: z.string().default('#D9A441'),
@@ -339,6 +362,7 @@ export const PreferencesSchema = z.object({
   gapless: z.boolean().default(true),
   normalize: z.boolean().default(true),
   private: z.boolean().default(false),
+  historyPaused: z.boolean().default(false),
   reducedMotion: z.boolean().default(false),
   compact: z.boolean().default(false),
   volume: z.number().min(0).max(100).default(62),

@@ -1,6 +1,7 @@
 import type { Track } from '../../providers/schemas';
+import { useUiStore } from '../../stores';
 import { cleanTrackTitle, resolveTrackArtwork } from '../../utils/artwork';
-import { PauseIcon, PlayIcon } from './Icons';
+import { MoreIcon, PauseIcon, PlayIcon } from './Icons';
 import { TrackArtwork } from './TrackArtwork';
 import styles from './TrackCard.module.css';
 
@@ -10,11 +11,20 @@ interface TrackCardProps {
   isPlaying?: boolean;
   onPlay: (track: Track) => void;
   subtitle?: string;
+  reason?: string;
 }
 
-export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, subtitle }: TrackCardProps) {
+export function TrackCard({
+  track,
+  isActive = false,
+  isPlaying = false,
+  onPlay,
+  subtitle,
+  reason,
+}: TrackCardProps) {
   const displayTitle = cleanTrackTitle(track.title);
   const src = resolveTrackArtwork(track, 'thumb');
+  const openContextMenu = useUiStore((s) => s.openContextMenu);
 
   return (
     <div
@@ -23,6 +33,10 @@ export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, 
       tabIndex={0}
       title={track.title}
       onClick={() => onPlay(track)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        openContextMenu({ track, x: e.clientX, y: e.clientY });
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
@@ -33,6 +47,18 @@ export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, 
     >
       <div className={styles.artWrap}>
         <TrackArtwork src={src} alt={displayTitle} className={styles.art} iconSize={26} />
+        <button
+          type="button"
+          className={styles.menuFab}
+          aria-label={`More options for ${displayTitle}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            const rect = e.currentTarget.getBoundingClientRect();
+            openContextMenu({ track, x: rect.left, y: rect.bottom + 4 });
+          }}
+        >
+          <MoreIcon size={16} />
+        </button>
         <button
           type="button"
           className={`${styles.playFab}${isActive ? ` ${styles.playFabActive}` : ''}`}
@@ -50,6 +76,7 @@ export function TrackCard({ track, isActive = false, isPlaying = false, onPlay, 
           {displayTitle}
         </span>
         <span className={styles.sub}>{subtitle ?? track.artist}</span>
+        {reason && <span className={styles.reason}>{reason}</span>}
       </div>
     </div>
   );

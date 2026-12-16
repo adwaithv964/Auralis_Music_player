@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { PickedForYouSection } from '../components/shell/PickedForYouSection';
 import { ArtistAvatar } from '../components/ui/ArtistAvatar';
 import { ChevronLeftIcon, ChevronRightIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
@@ -235,7 +236,9 @@ export function HomePage() {
   const activeShelves = useMemo(() => {
     if (mood) return [];
     if (!shelvesData || shelvesData.language !== langKey) return [];
-    return shelvesData.shelves.filter((shelf) => shelf.tracks.length >= 4);
+    return shelvesData.shelves.filter(
+      (shelf) => shelf.name !== 'pickedForYou' && shelf.tracks.length >= 4,
+    );
   }, [mood, shelvesData, langKey]);
 
   const popularArtists = useMemo(() => {
@@ -430,6 +433,7 @@ export function HomePage() {
         )
       ) : (
         <>
+          <PickedForYouSection language={normalizedLang} />
           {activeShelves.map((shelf) => (
             <ShelfSection
               key={`${shelvesData?.language || langKey}:${shelf.name}`}
@@ -590,7 +594,8 @@ export function HomePage() {
         </>
       )}
 
-      {!isLoadingCatalog &&
+      {!showingSkeleton &&
+        !isLoadingCatalog &&
         (mood ? moodTracks.length === 0 : activeShelves.length === 0 && quickItems.length === 0) && (
           <div className={styles.emptyState}>
             <p style={{ margin: '0 0 12px' }}>
