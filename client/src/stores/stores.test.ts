@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { useQueueStore } from './queueStore';
 import { usePlayerStore, usePlaybackClockStore } from './playerStore';
 import { useSettingsStore } from './settingsStore';
+import { useUiStore } from './uiStore';
 import { loadPlaybackSnapshot, resetDbForTests } from '../persistence/db';
 import type { Track } from '../providers/schemas';
 
@@ -90,5 +91,26 @@ describe('Zustand stores', () => {
 
     useSettingsStore.getState().hydrateSettings(null, { accent: 'turmeric' });
     expect(useSettingsStore.getState().accentMode).toBe('turmeric');
+  });
+
+  it('scrolls main content to top when tapping Home while already on Home', () => {
+    const main = document.createElement('main');
+    main.id = 'main-content';
+    main.scrollTop = 640;
+    const scrollToMock = vi.fn((opts?: ScrollToOptions | number) => {
+      if (typeof opts === 'object' && opts && typeof opts.top === 'number') {
+        main.scrollTop = opts.top;
+      }
+    });
+    main.scrollTo = scrollToMock as typeof main.scrollTo;
+    document.body.appendChild(main);
+
+    useUiStore.setState({ route: { page: 'home' } });
+    useUiStore.getState().navigate({ page: 'home' });
+    useUiStore.getState().navigate({ page: 'home' });
+
+    expect(scrollToMock).toHaveBeenCalledTimes(2);
+    expect(main.scrollTop).toBe(0);
+    main.remove();
   });
 });

@@ -215,6 +215,26 @@ export const useUiStore = create<UiState>((set, get) => ({
   toastMessage: null,
 
   navigate: (route) => {
+    const cur = get().route;
+    const reduced =
+      useSettingsStore.getState().reducedMotion ||
+      (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
+    if (route.page === 'home' && cur.page === 'home' && !cur.id && !route.id) {
+      set((s) => (s.contextMenu ? { contextMenu: null } : s));
+      if (typeof document !== 'undefined') {
+        const mainEl = document.getElementById('main-content');
+        if (mainEl) {
+          if (typeof mainEl.scrollTo === 'function') {
+            mainEl.scrollTo({ top: 0, behavior: reduced ? 'auto' : 'smooth' });
+          } else {
+            mainEl.scrollTop = 0;
+          }
+        }
+      }
+      return;
+    }
+
     const nextHash = routeToHash(route);
     if (typeof window !== 'undefined' && window.location.hash !== nextHash) {
       window.history.pushState(route, '', nextHash);
@@ -225,9 +245,6 @@ export const useUiStore = create<UiState>((set, get) => ({
         contextMenu: null,
         searchQuery: route.page === 'search' && route.id !== undefined ? route.id : s.searchQuery,
       }));
-    const reduced =
-      useSettingsStore.getState().reducedMotion ||
-      (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
     const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (cb: () => void) => void }) : null;
     if (!reduced && doc?.startViewTransition) {
       doc.startViewTransition(apply);
