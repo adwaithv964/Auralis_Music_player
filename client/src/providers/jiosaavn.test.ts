@@ -201,4 +201,39 @@ describe('JioSaavnProvider', () => {
     expect(second.songs).toHaveLength(1);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it('handles optional lyrics 404 and upstream error payloads without retries', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ error: 'Not found' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ error: { code: 'INPUT_INVALID', msg: 'get operation is not supported' } }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ lyrics: 'Line 1<br>Line 2<br />Line 3' }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const provider = new JioSaavnProvider();
+
+    // 404 is cached briefly as null so repeat checks do not storm upstream
+    expect(await provider.lyrics('saavn-missing1')).toBeNull();
+    expect(await provider.lyrics('saavn-missing1')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // Upstream API error JSON degrades to null gracefully
+    expect(await provider.lyrics('saavn-unsupported')).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    // Valid lyrics parse cleanly into lines
+    expect(await provider.lyrics('saavn-valid1')).toEqual(['Line 1', 'Line 2', 'Line 3']);
+  });
 });

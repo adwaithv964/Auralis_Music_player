@@ -77,6 +77,26 @@ class MemoryLru<T> {
   }
 }
 
+function withTimeoutSignal(signal?: AbortSignal, timeoutMs = 12000): { signal: AbortSignal; cleanup: () => void } {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(new DOMException('Timeout', 'AbortError')), timeoutMs);
+  const onAbort = () => ctrl.abort(signal?.reason);
+  if (signal) {
+    if (signal.aborted) {
+      ctrl.abort(signal.reason);
+    } else {
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+  }
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    },
+  };
+}
+
 export class JioSaavnProvider implements MusicProvider {
   readonly name = 'jiosaavn';
   private readonly memCache = new MemoryLru<unknown>(MEMORY_LRU_MAX);
@@ -240,31 +260,36 @@ export class JioSaavnProvider implements MusicProvider {
       async () => {
         if (id.startsWith('saavn-') || !id.includes('-')) {
           const target = `https://www.jiosaavn.com/api.php?__call=song.getDetails&cc=in&_marker=0&_format=json&api_version=4&pids=${encodeURIComponent(cleanId)}`;
-          const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
-          if (res.ok) {
-            const data = (await res.json()) as Record<string, Record<string, unknown>>;
-            const item = data?.[cleanId] ?? (Array.isArray(data?.songs) ? data.songs[0] : null);
-            if (item && typeof item === 'object') {
-              const title = decodeHtml(String(item.title ?? item.song ?? hint?.title ?? ''));
-              const moreInfo = (item.more_info as Record<string, unknown> | undefined) ?? {};
-              const artist = decodeHtml(
-                String(moreInfo.singers ?? item.primary_artists ?? hint?.artist ?? 'Unknown'),
-              );
-              const album = decodeHtml(String(moreInfo.album ?? item.album ?? hint?.album ?? ''));
-              const art = String(item.image ?? hint?.artworkUrl ?? '').replace('150x150', '500x500');
-              return TrackSchema.parse({
-                id: `saavn-${cleanId}`,
-                title,
-                artist,
-                album,
-                duration: Number(item.duration ?? moreInfo.duration ?? hint?.duration ?? 0),
-                language: String(item.language ?? hint?.language ?? 'malayalam'),
-                artworkUrl: art,
-                previewUrl: hint?.previewUrl ?? '',
-                sourceType: 'saavn',
-                isFull: true,
-              });
+          const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 10000);
+          try {
+            const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal: reqSignal });
+            if (res.ok) {
+              const data = (await res.json()) as Record<string, Record<string, unknown>>;
+              const item = data?.[cleanId] ?? (Array.isArray(data?.songs) ? data.songs[0] : null);
+              if (item && typeof item === 'object') {
+                const title = decodeHtml(String(item.title ?? item.song ?? hint?.title ?? ''));
+                const moreInfo = (item.more_info as Record<string, unknown> | undefined) ?? {};
+                const artist = decodeHtml(
+                  String(moreInfo.singers ?? item.primary_artists ?? hint?.artist ?? 'Unknown'),
+                );
+                const album = decodeHtml(String(moreInfo.album ?? item.album ?? hint?.album ?? ''));
+                const art = String(item.image ?? hint?.artworkUrl ?? '').replace('150x150', '500x500');
+                return TrackSchema.parse({
+                  id: `saavn-${cleanId}`,
+                  title,
+                  artist,
+                  album,
+                  duration: Number(item.duration ?? moreInfo.duration ?? hint?.duration ?? 0),
+                  language: String(item.language ?? hint?.language ?? 'malayalam'),
+                  artworkUrl: art,
+                  previewUrl: hint?.previewUrl ?? '',
+                  sourceType: 'saavn',
+                  isFull: true,
+                });
+              }
             }
+          } finally {
+            cleanup();
           }
         }
 
@@ -347,34 +372,39 @@ export class JioSaavnProvider implements MusicProvider {
       DETAIL_TTL_MS,
       async () => {
         const target = `https://www.jiosaavn.com/api.php?__call=content.getAlbumDetails&albumid=${encodeURIComponent(cleanId)}&_format=json&_marker=0&api_version=4`;
-        const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
-        if (!res.ok) return null;
-        const data = (await res.json()) as Record<string, unknown>;
-        const list = Array.isArray(data?.list) ? (data.list as Array<Record<string, unknown>>) : [];
-        const tracks = list
-          .map((item) => {
-            const mi = (item.more_info as Record<string, unknown> | undefined) ?? {};
-            return TrackSchema.parse({
-              id: `saavn-${String(item.id ?? '')}`,
-              title: decodeHtml(String(item.title ?? item.song ?? '')),
-              artist: decodeHtml(String(mi.singers ?? item.primary_artists ?? '')),
-              album: decodeHtml(String(data.title ?? mi.album ?? '')),
-              duration: Number(item.duration ?? mi.duration ?? 0),
-              artworkUrl: String(item.image ?? data.image ?? '').replace('150x150', '500x500'),
-              sourceType: 'saavn',
-              isFull: true,
-            });
-          })
-          .filter((t) => t.id !== 'saavn-');
+        const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 10000);
+        try {
+          const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal: reqSignal });
+          if (!res.ok) return null;
+          const data = (await res.json()) as Record<string, unknown>;
+          const list = Array.isArray(data?.list) ? (data.list as Array<Record<string, unknown>>) : [];
+          const tracks = list
+            .map((item) => {
+              const mi = (item.more_info as Record<string, unknown> | undefined) ?? {};
+              return TrackSchema.parse({
+                id: `saavn-${String(item.id ?? '')}`,
+                title: decodeHtml(String(item.title ?? item.song ?? '')),
+                artist: decodeHtml(String(mi.singers ?? item.primary_artists ?? '')),
+                album: decodeHtml(String(data.title ?? mi.album ?? '')),
+                duration: Number(item.duration ?? mi.duration ?? 0),
+                artworkUrl: String(item.image ?? data.image ?? '').replace('150x150', '500x500'),
+                sourceType: 'saavn',
+                isFull: true,
+              });
+            })
+            .filter((t) => t.id !== 'saavn-');
 
-        return AlbumDetailsSchema.parse({
-          id: cleanId,
-          title: decodeHtml(String(data.title ?? '')),
-          artist: decodeHtml(String(data.primary_artists ?? '')),
-          artworkUrl: String(data.image ?? '').replace('150x150', '500x500'),
-          year: data.year ? String(data.year) : undefined,
-          tracks,
-        });
+          return AlbumDetailsSchema.parse({
+            id: cleanId,
+            title: decodeHtml(String(data.title ?? '')),
+            artist: decodeHtml(String(data.primary_artists ?? '')),
+            artworkUrl: String(data.image ?? '').replace('150x150', '500x500'),
+            year: data.year ? String(data.year) : undefined,
+            tracks,
+          });
+        } finally {
+          cleanup();
+        }
       },
       signal,
     );
@@ -390,33 +420,38 @@ export class JioSaavnProvider implements MusicProvider {
       DETAIL_TTL_MS,
       async () => {
         const target = `https://www.jiosaavn.com/api.php?__call=playlist.getDetails&listid=${encodeURIComponent(cleanId)}&_format=json&_marker=0&api_version=4`;
-        const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
-        if (!res.ok) return null;
-        const data = (await res.json()) as Record<string, unknown>;
-        const list = Array.isArray(data?.list) ? (data.list as Array<Record<string, unknown>>) : [];
-        const tracks = list
-          .map((item) => {
-            const mi = (item.more_info as Record<string, unknown> | undefined) ?? {};
-            return TrackSchema.parse({
-              id: `saavn-${String(item.id ?? '')}`,
-              title: decodeHtml(String(item.title ?? item.song ?? '')),
-              artist: decodeHtml(String(mi.singers ?? item.primary_artists ?? '')),
-              album: decodeHtml(String(mi.album ?? '')),
-              duration: Number(item.duration ?? mi.duration ?? 0),
-              artworkUrl: String(item.image ?? '').replace('150x150', '500x500'),
-              sourceType: 'saavn',
-              isFull: true,
-            });
-          })
-          .filter((t) => t.id !== 'saavn-');
+        const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 10000);
+        try {
+          const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal: reqSignal });
+          if (!res.ok) return null;
+          const data = (await res.json()) as Record<string, unknown>;
+          const list = Array.isArray(data?.list) ? (data.list as Array<Record<string, unknown>>) : [];
+          const tracks = list
+            .map((item) => {
+              const mi = (item.more_info as Record<string, unknown> | undefined) ?? {};
+              return TrackSchema.parse({
+                id: `saavn-${String(item.id ?? '')}`,
+                title: decodeHtml(String(item.title ?? item.song ?? '')),
+                artist: decodeHtml(String(mi.singers ?? item.primary_artists ?? '')),
+                album: decodeHtml(String(mi.album ?? '')),
+                duration: Number(item.duration ?? mi.duration ?? 0),
+                artworkUrl: String(item.image ?? '').replace('150x150', '500x500'),
+                sourceType: 'saavn',
+                isFull: true,
+              });
+            })
+            .filter((t) => t.id !== 'saavn-');
 
-        return PlaylistDetailsSchema.parse({
-          id: cleanId,
-          name: decodeHtml(String(data.title ?? data.listname ?? 'Playlist')),
-          coverUrl: String(data.image ?? '').replace('150x150', '500x500'),
-          tracks,
-          count: tracks.length,
-        });
+          return PlaylistDetailsSchema.parse({
+            id: cleanId,
+            name: decodeHtml(String(data.title ?? data.listname ?? 'Playlist')),
+            coverUrl: String(data.image ?? '').replace('150x150', '500x500'),
+            tracks,
+            count: tracks.length,
+          });
+        } finally {
+          cleanup();
+        }
       },
       signal,
     );
@@ -505,27 +540,47 @@ export class JioSaavnProvider implements MusicProvider {
 
   async lyrics(id: string, signal?: AbortSignal): Promise<string[] | null> {
     if (!id.startsWith('saavn-')) return null;
-    const cleanId = id.replace(/^saavn-/, '');
+    const cleanId = id.replace(/^saavn-/, '').trim();
     if (!cleanId) return null;
     const cacheKey = `lyrics:${cleanId}`;
-    return this.swr(
-      cacheKey,
-      DETAIL_TTL_MS,
-      async () => {
-        const target = `https://www.jiosaavn.com/api.php?__call=lyrics.get&lyrics_id=${encodeURIComponent(cleanId)}&_format=json&_marker=0`;
-        const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, { signal });
-        if (!res.ok) return null;
-        const data = (await res.json()) as { lyrics?: string };
-        if (!data?.lyrics || typeof data.lyrics !== 'string') return null;
-        const lines = decodeHtml(data.lyrics)
-          .replace(/<br\s*\/?>/gi, '\n')
-          .split('\n')
-          .map((l) => l.trim())
-          .filter(Boolean);
-        return lines.length > 0 ? lines : null;
-      },
-      signal,
-    );
+    const cached = this.memCache.get(cacheKey);
+    if (cached && !cached.isStale) {
+      return cached.value as string[] | null;
+    }
+
+    const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 8000);
+    try {
+      const target = `https://www.jiosaavn.com/api.php?__call=lyrics.get&lyrics_id=${encodeURIComponent(cleanId)}&_format=json&_marker=0`;
+      const res = await fetch(`/api/saavn-india-gateway?url=${encodeURIComponent(target)}`, {
+        signal: reqSignal,
+      });
+      if (!res.ok) {
+        if (res.status >= 400 && res.status < 500) {
+          this.memCache.set(cacheKey, null, 10 * 60_000);
+        }
+        return null;
+      }
+      const data = (await res.json()) as { lyrics?: unknown; error?: unknown; status?: string };
+      if (data?.error || data?.status === 'failure' || typeof data?.lyrics !== 'string') {
+        this.memCache.set(cacheKey, null, 10 * 60_000);
+        return null;
+      }
+      const lines = decodeHtml(data.lyrics)
+        .replace(/<br\s*\/?>/gi, '\n')
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      const result = lines.length > 0 ? lines : null;
+      this.memCache.set(cacheKey, result, result ? DETAIL_TTL_MS : 10 * 60_000);
+      return result;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError' && signal?.aborted) {
+        throw err;
+      }
+      return null;
+    } finally {
+      cleanup();
+    }
   }
 }
 

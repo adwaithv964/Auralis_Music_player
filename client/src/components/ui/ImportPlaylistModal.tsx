@@ -31,6 +31,7 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
   const [error, setError] = useState<string | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const spotifyPopupRef = useRef<Window | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -44,6 +45,7 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
 
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
+      if (spotifyPopupRef.current && e.source && e.source !== spotifyPopupRef.current) return;
       if ((e.data as { type?: string })?.type === 'auralis:spotify-connected') {
         void api.getImportCapabilities().then((caps) => {
           if (active) setCapabilities(caps);
@@ -152,7 +154,11 @@ export function ImportPlaylistModal({ open, onClose, onImported }: ImportPlaylis
         setMode('export');
         return;
       }
-      window.open(res.authUrl, 'auralis-spotify-oauth', 'width=520,height=680');
+      spotifyPopupRef.current = window.open(
+        res.authUrl,
+        'auralis-spotify-oauth',
+        'width=520,height=680',
+      );
     } catch (err) {
       setError((err as Error)?.message || 'Could not start Spotify connection.');
     }

@@ -20,7 +20,8 @@ export function TrackArtwork({
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
 
-  const effectiveSrc = src && failedUrl !== src ? src : '';
+  const normalizedSrc = typeof src === 'string' ? src.trim() : '';
+  const effectiveSrc = normalizedSrc && failedUrl !== normalizedSrc ? normalizedSrc : '';
   const loaded = Boolean(effectiveSrc) && loadedUrl === effectiveSrc;
 
   return (

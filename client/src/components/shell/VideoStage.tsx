@@ -456,6 +456,7 @@ export function VideoStage({
 
       const startSec = Math.max(0, Math.floor(getStartRef.current()));
       const instance = new window.YT.Player(host, {
+        host: 'https://www.youtube.com',
         videoId,
         width: initW,
         height: initH,
@@ -659,9 +660,9 @@ export function VideoStage({
       >
         <div ref={slotRef} className={styles.playerSlot} />
 
-        {(!hasFrame || hasError) && posterUrl && (
+        {(!hasFrame || hasError) && posterUrl?.trim() && (
           <img
-            src={posterUrl}
+            src={posterUrl.trim()}
             alt={posterAlt}
             className={styles.skeletonThumb}
             loading="lazy"

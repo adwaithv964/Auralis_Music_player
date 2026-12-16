@@ -41,10 +41,10 @@ Use this checklist during `/next`. Mark each item only after test evidence exist
 - [x] Accessibility, focus, touch targets, reduced motion and no horizontal overflow verified.
 
 ## Phase 16 — error audit
-- [ ] Lyrics 404, empty media src and postMessage origin are traced and handled correctly.
-- [ ] YouTube iframe internal errors and ERR_BLOCKED_BY_CLIENT are classified correctly.
-- [ ] Optional WebGPU/font warnings have graceful fallback where necessary.
-- [ ] No uncaught Auralis exception, unhandled rejection or retry storm remains.
+- [x] Lyrics 404, empty media src and postMessage origin are traced and handled correctly.
+- [x] YouTube iframe internal errors and ERR_BLOCKED_BY_CLIENT are classified correctly.
+- [x] Optional WebGPU/font warnings have graceful fallback where necessary.
+- [x] No uncaught Auralis exception, unhandled rejection or retry storm remains.
 
 ## Phase 17 — regression
 - [ ] Full multi-account journey, search, discovery, playlist import, video and UI tests pass.

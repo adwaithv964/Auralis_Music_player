@@ -52,8 +52,13 @@ export function RightPanel() {
 
   const [nowSubTab, setNowSubTab] = useState<'details' | 'video'>('details');
   const [noMatchMap, setNoMatchMap] = useState<Record<string, true>>({});
-  const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
+  const [lyricsState, setLyricsState] = useState<{
+    trackId: string;
+    status: 'loading' | 'loaded' | 'unavailable';
+    lines: string[] | null;
+  }>({
     trackId: '',
+    status: 'unavailable',
     lines: null,
   });
   const [dragIdx, setDragIdx] = useState<number | null>(null);
@@ -79,18 +84,30 @@ export function RightPanel() {
 
   const lyrics =
     currentTrack?.id && lyricsState.trackId === currentTrack.id ? lyricsState.lines : null;
+  const lyricsStatus =
+    !currentTrack?.id || !currentTrack.id.startsWith('saavn-')
+      ? 'unavailable'
+      : lyricsState.trackId === currentTrack.id
+        ? lyricsState.status
+        : 'loading';
 
   useEffect(() => {
-    if (!currentTrack?.id || !musicProvider.lyrics) return;
+    if (!currentTrack?.id || !currentTrack.id.startsWith('saavn-') || !musicProvider.lyrics) return;
     const trackId = currentTrack.id;
     const ctrl = new AbortController();
     void musicProvider
       .lyrics(trackId, ctrl.signal)
       .then((lines) => {
-        if (!ctrl.signal.aborted) setLyricsState({ trackId, lines });
+        if (!ctrl.signal.aborted) {
+          setLyricsState({
+            trackId,
+            status: lines && lines.length > 0 ? 'loaded' : 'unavailable',
+            lines,
+          });
+        }
       })
       .catch(() => {
-        if (!ctrl.signal.aborted) setLyricsState({ trackId, lines: null });
+        if (!ctrl.signal.aborted) setLyricsState({ trackId, status: 'unavailable', lines: null });
       });
     return () => ctrl.abort();
   }, [currentTrack?.id]);
@@ -264,17 +281,23 @@ export function RightPanel() {
                     </div>
                   )}
 
-                  {lyrics && lyrics.length > 0 && (
-                    <div className={styles.card}>
-                      <div className={styles.cardHead}>
-                        <span>Lyrics</span>
-                        <span>JioSaavn</span>
-                      </div>
+                  <div className={styles.card}>
+                    <div className={styles.cardHead}>
+                      <span>Lyrics</span>
+                      <span>
+                        {lyricsStatus === 'loaded' ? 'JioSaavn' : lyricsStatus === 'loading' ? 'Checking…' : 'Unavailable'}
+                      </span>
+                    </div>
+                    {lyricsStatus === 'loaded' && lyrics && lyrics.length > 0 ? (
                       <div style={{ fontSize: 'var(--text-sm)', lineHeight: 1.7, color: 'var(--text-secondary)', whiteSpace: 'pre-line' }}>
                         {lyrics.join('\n')}
                       </div>
-                    </div>
-                  )}
+                    ) : (
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-muted)' }}>
+                        {lyricsStatus === 'loading' ? 'Checking lyrics availability…' : 'Lyrics unavailable for this track.'}
+                      </div>
+                    )}
+                  </div>
                 </>
               )}
             </>

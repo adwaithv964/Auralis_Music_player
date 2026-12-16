@@ -86,8 +86,13 @@ export function NowPlayingOverlay() {
   const setTab = useUiStore((s) => s.setNowOverlayTab);
   const [videoTheater, setVideoTheater] = useState(false);
   const [noMatchMap, setNoMatchMap] = useState<Record<string, true>>({});
-  const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
+  const [lyricsState, setLyricsState] = useState<{
+    trackId: string;
+    status: 'loading' | 'loaded' | 'unavailable';
+    lines: string[] | null;
+  }>({
     trackId: '',
+    status: 'unavailable',
     lines: null,
   });
   const touchStartY = useRef<number | null>(null);
@@ -95,6 +100,12 @@ export function NowPlayingOverlay() {
   const isOpen = mobileNowOpen || fullscreenNowOpen;
   const lyrics =
     currentTrack?.id && lyricsState.trackId === currentTrack.id ? lyricsState.lines : null;
+  const lyricsStatus =
+    !currentTrack?.id || !currentTrack.id.startsWith('saavn-')
+      ? 'unavailable'
+      : lyricsState.trackId === currentTrack.id
+        ? lyricsState.status
+        : 'loading';
   const hasKnownNoMatch = Boolean(currentTrack?.id && noMatchMap[currentTrack.id]);
 
   // Zero-quota cache-only check to hide Video tab immediately for songs already confirmed no_match
@@ -117,16 +128,22 @@ export function NowPlayingOverlay() {
   }, [isOpen, currentTrack, setTab]);
 
   useEffect(() => {
-    if (!isOpen || !currentTrack?.id || !musicProvider.lyrics) return;
+    if (!isOpen || !currentTrack?.id || !currentTrack.id.startsWith('saavn-') || !musicProvider.lyrics) return;
     const trackId = currentTrack.id;
     const ctrl = new AbortController();
     void musicProvider
       .lyrics(trackId, ctrl.signal)
       .then((lines) => {
-        if (!ctrl.signal.aborted) setLyricsState({ trackId, lines });
+        if (!ctrl.signal.aborted) {
+          setLyricsState({
+            trackId,
+            status: lines && lines.length > 0 ? 'loaded' : 'unavailable',
+            lines,
+          });
+        }
       })
       .catch(() => {
-        if (!ctrl.signal.aborted) setLyricsState({ trackId, lines: null });
+        if (!ctrl.signal.aborted) setLyricsState({ trackId, status: 'unavailable', lines: null });
       });
     return () => ctrl.abort();
   }, [isOpen, currentTrack?.id]);
@@ -375,25 +392,27 @@ export function NowPlayingOverlay() {
               </button>
             </div>
 
-            {lyrics && lyrics.length > 0 && (
-              <div
-                style={{
-                  padding: 16,
-                  borderRadius: 10,
-                  background: 'var(--bg-surface)',
-                  border: '1px solid var(--border-hairline)',
-                  fontSize: 'var(--text-sm)',
-                  lineHeight: 1.7,
-                  color: 'var(--text-secondary)',
-                  whiteSpace: 'pre-line',
-                }}
-              >
-                <strong style={{ display: 'block', marginBottom: 6, color: 'var(--text-primary)', fontSize: 'var(--text-xs)' }}>
-                  LYRICS
-                </strong>
-                {lyrics.join('\n')}
-              </div>
-            )}
+            <div
+              style={{
+                padding: 16,
+                borderRadius: 10,
+                background: 'var(--bg-surface)',
+                border: '1px solid var(--border-hairline)',
+                fontSize: 'var(--text-sm)',
+                lineHeight: 1.7,
+                color: 'var(--text-secondary)',
+                whiteSpace: 'pre-line',
+              }}
+            >
+              <strong style={{ display: 'block', marginBottom: 6, color: 'var(--text-primary)', fontSize: 'var(--text-xs)' }}>
+                LYRICS
+              </strong>
+              {lyricsStatus === 'loaded' && lyrics && lyrics.length > 0
+                ? lyrics.join('\n')
+                : lyricsStatus === 'loading'
+                  ? 'Checking lyrics availability…'
+                  : 'Lyrics unavailable for this track.'}
+            </div>
           </>
         )}
       </div>

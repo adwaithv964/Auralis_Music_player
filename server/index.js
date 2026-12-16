@@ -2080,6 +2080,44 @@ app.get("/api/ytdlp-test", wrap(async (req, res) => {
   });
 }));
 
+/** GET /api/saavn-india-gateway — allowlisted JioSaavn metadata proxy for local/direct Express parity with Vercel */
+app.get("/api/saavn-india-gateway", wrap(async (req, res) => {
+  const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
+  if (!rawUrl) {
+    return res.status(400).json({ error: "Missing url parameter" });
+  }
+  let targetUrl;
+  try {
+    targetUrl = new URL(rawUrl);
+  } catch {
+    return res.status(400).json({ error: "Invalid url parameter" });
+  }
+  const host = targetUrl.hostname.toLowerCase();
+  const isAllowedHost =
+    host === "jiosaavn.com" ||
+    host.endsWith(".jiosaavn.com") ||
+    host === "saavn.com" ||
+    host.endsWith(".saavn.com");
+  if (targetUrl.protocol !== "https:" || !isAllowedHost) {
+    return res.status(403).json({ error: "Target host not allowed" });
+  }
+  try {
+    const upstream = await fetch(targetUrl.toString(), {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
+        Accept: "application/json, text/plain, */*",
+        Cookie: "geo=IN",
+      },
+      signal: AbortSignal.timeout(8000),
+    });
+    const text = await upstream.text();
+    res.setHeader("Content-Type", upstream.headers.get("content-type") || "application/json; charset=utf-8");
+    return res.status(upstream.status).send(text);
+  } catch {
+    return res.status(502).json({ error: "Saavn gateway upstream unavailable" });
+  }
+}));
+
 app.use("/api/{*path}", (_req, res) => res.status(404).json({ error: "Not found" }));
 
 // ??????????????????????????????????????????????????????????????????????
