@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { HeartIcon, PlusIcon } from '../components/ui/Icons';
 import { ImportPlaylistModal } from '../components/ui/ImportPlaylistModal';
+import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { api } from '../services/api';
 import { useLibraryStore, useUiStore, type LibraryFilter, type LibrarySort } from '../stores';
 import { artThumb } from '../utils/artwork';
@@ -168,43 +169,50 @@ export function LibraryPage() {
                 <HeartIcon size={40} filled />
               </div>
               <span className={styles.entityTitle}>Liked Songs</span>
-              <span className={styles.entitySub}>{likedSongs.length} tracks</span>
+              <span className={styles.entitySub}>
+                {likedSongs.length} {likedSongs.length === 1 ? 'track' : 'tracks'}
+              </span>
             </button>
 
-            {sortedPlaylists.map((pl) => (
-              <button
-                key={pl.id}
-                type="button"
-                className={styles.entityCard}
-                onClick={() => navigate({ page: 'playlist', id: pl.id })}
-              >
-                {pl.coverUrl ? (
-                  <img
-                    src={artThumb(pl.coverUrl)}
-                    alt={pl.name}
-                    className={styles.entityCover}
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ) : (
-                  <div
-                    className={styles.entityCover}
-                    style={{
-                      display: 'grid',
-                      placeItems: 'center',
-                      background: 'var(--bg-elevated)',
-                      fontFamily: 'var(--font-display)',
-                      fontSize: 28,
-                      color: pl.color || 'var(--accent)',
-                    }}
-                  >
-                    {pl.name.slice(0, 1).toUpperCase()}
-                  </div>
-                )}
-                <span className={styles.entityTitle}>{pl.name}</span>
-                <span className={styles.entitySub}>{pl.count ?? pl.tracks.length} tracks</span>
-              </button>
-            ))}
+            {sortedPlaylists.map((pl) => {
+              const plCount = pl.count ?? pl.tracks.length;
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  className={styles.entityCard}
+                  onClick={() => navigate({ page: 'playlist', id: pl.id })}
+                >
+                  {pl.coverUrl ? (
+                    <div className={styles.entityCover}>
+                      <TrackArtwork
+                        src={artThumb(pl.coverUrl)}
+                        alt={pl.name}
+                        iconSize={26}
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className={styles.entityCover}
+                      style={{
+                        display: 'grid',
+                        placeItems: 'center',
+                        background: 'var(--bg-elevated)',
+                        fontFamily: 'var(--font-display)',
+                        fontSize: 28,
+                        color: pl.color || 'var(--accent)',
+                      }}
+                    >
+                      {pl.name.slice(0, 1).toUpperCase()}
+                    </div>
+                  )}
+                  <span className={styles.entityTitle}>{pl.name}</span>
+                  <span className={styles.entitySub}>
+                    {plCount} {plCount === 1 ? 'track' : 'tracks'}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -220,13 +228,13 @@ export function LibraryPage() {
                 className={styles.entityCard}
                 onClick={() => navigate({ page: 'album', id: alb.album })}
               >
-                <img
-                  src={artThumb(alb.artworkUrl)}
-                  alt={alb.album}
-                  className={styles.entityCover}
-                  loading="lazy"
-                  decoding="async"
-                />
+                <div className={styles.entityCover}>
+                  <TrackArtwork
+                    src={alb.artworkUrl ? artThumb(alb.artworkUrl) : ''}
+                    alt={alb.album}
+                    iconSize={26}
+                  />
+                </div>
                 <span className={styles.entityTitle}>{alb.album}</span>
                 <span className={styles.entitySub}>
                   {alb.artist} · {alb.count} {alb.count === 1 ? 'track' : 'tracks'}
@@ -248,16 +256,17 @@ export function LibraryPage() {
                 className={styles.entityCard}
                 onClick={() => navigate({ page: 'artist', id: a.artist })}
               >
-                <img
-                  src={artThumb(a.artworkUrl)}
-                  alt={a.artist}
-                  className={styles.entityCover}
-                  style={{ borderRadius: '50%' }}
-                  loading="lazy"
-                  decoding="async"
-                />
+                <div className={styles.entityCover} style={{ borderRadius: '50%' }}>
+                  <TrackArtwork
+                    src={a.artworkUrl ? artThumb(a.artworkUrl) : ''}
+                    alt={a.artist}
+                    iconSize={26}
+                  />
+                </div>
                 <span className={styles.entityTitle}>{a.artist}</span>
-                <span className={styles.entitySub}>{a.count} saved tracks</span>
+                <span className={styles.entitySub}>
+                  {a.count} {a.count === 1 ? 'saved track' : 'saved tracks'}
+                </span>
               </button>
             ))}
           </div>

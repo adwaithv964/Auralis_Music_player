@@ -16,6 +16,7 @@ import {
   SettingsIcon,
   SidebarToggleIcon,
 } from '../ui/Icons';
+import { TrackArtwork } from '../ui/TrackArtwork';
 import styles from './Sidebar.module.css';
 
 export function Sidebar() {
@@ -163,7 +164,6 @@ export function Sidebar() {
               <button
                 type="button"
                 className={styles.iconBtn}
-                style={{ minWidth: 32, minHeight: 32 }}
                 onClick={() => void handleCreatePlaylist()}
                 aria-label="Create playlist"
                 title="Create playlist"
@@ -199,37 +199,36 @@ export function Sidebar() {
                   </span>
                   <span className={styles.libMeta}>
                     <span className={styles.libName}>Liked Songs</span>
-                    <span className={styles.libSub}>{likedSongs.length} songs</span>
+                    <span className={styles.libSub}>
+                      {likedSongs.length} {likedSongs.length === 1 ? 'song' : 'songs'}
+                    </span>
                   </span>
                 </button>
-                {sortedPlaylists.map((pl) => (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    className={styles.libItem}
-                    onClick={() => navigate({ page: 'playlist', id: pl.id })}
-                  >
-                    <span className={styles.libThumb}>
-                      {pl.coverUrl ? (
-                        <img
-                          src={artThumb(pl.coverUrl)}
-                          alt=""
-                          loading="lazy"
-                          decoding="async"
-                          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                        />
-                      ) : (
-                        pl.name.slice(0, 1).toUpperCase()
-                      )}
-                    </span>
-                    <span className={styles.libMeta}>
-                      <span className={styles.libName}>{pl.name}</span>
-                      <span className={styles.libSub}>
-                        {pl.tracks?.length ?? pl.count ?? 0} songs
+                {sortedPlaylists.map((pl) => {
+                  const plCount = pl.tracks?.length ?? pl.count ?? 0;
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      className={styles.libItem}
+                      onClick={() => navigate({ page: 'playlist', id: pl.id })}
+                    >
+                      <span className={styles.libThumb}>
+                        {pl.coverUrl ? (
+                          <TrackArtwork src={artThumb(pl.coverUrl)} alt="" iconSize={14} />
+                        ) : (
+                          pl.name.slice(0, 1).toUpperCase()
+                        )}
                       </span>
-                    </span>
-                  </button>
-                ))}
+                      <span className={styles.libMeta}>
+                        <span className={styles.libName}>{pl.name}</span>
+                        <span className={styles.libSub}>
+                          {plCount} {plCount === 1 ? 'song' : 'songs'}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
               </>
             )}
 
@@ -242,15 +241,11 @@ export function Sidebar() {
                   onClick={() => navigate({ page: 'album', id: alb.name })}
                 >
                   <span className={styles.libThumb}>
-                    {alb.artworkUrl && (
-                      <img
-                        src={artThumb(alb.artworkUrl)}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      />
-                    )}
+                    <TrackArtwork
+                      src={alb.artworkUrl ? artThumb(alb.artworkUrl) : ''}
+                      alt=""
+                      iconSize={14}
+                    />
                   </span>
                   <span className={styles.libMeta}>
                     <span className={styles.libName}>{alb.name}</span>
@@ -268,15 +263,11 @@ export function Sidebar() {
                   onClick={() => navigate({ page: 'artist', id: art.name })}
                 >
                   <span className={styles.libThumb} style={{ borderRadius: '50%' }}>
-                    {art.artworkUrl && (
-                      <img
-                        src={artThumb(art.artworkUrl)}
-                        alt=""
-                        loading="lazy"
-                        decoding="async"
-                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                      />
-                    )}
+                    <TrackArtwork
+                      src={art.artworkUrl ? artThumb(art.artworkUrl) : ''}
+                      alt=""
+                      iconSize={14}
+                    />
                   </span>
                   <span className={styles.libMeta}>
                     <span className={styles.libName}>{art.name}</span>

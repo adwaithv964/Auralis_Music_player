@@ -3,11 +3,12 @@
   background: var(--bg-surface);
   border-top: 1px solid var(--border-hairline);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(300px, 1.4fr) minmax(0, 1fr);
+  grid-template-columns: minmax(140px, 1fr) minmax(240px, 1.35fr) auto;
   align-items: center;
   padding: 0 var(--space-4);
-  gap: var(--space-4);
+  gap: var(--space-3);
   flex-shrink: 0;
+  overflow: hidden;
 }
 
 .left {
@@ -68,18 +69,19 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  min-width: 0;
 }
 
 .transport {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .iconBtn {
-  min-width: 40px;
-  min-height: 40px;
+  min-width: var(--touch-target);
+  min-height: var(--touch-target);
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -98,8 +100,8 @@
 }
 
 .playBtn {
-  width: 40px;
-  height: 40px;
+  width: var(--touch-target);
+  height: var(--touch-target);
   border-radius: 50%;
   border: none;
   background: var(--accent);
@@ -107,6 +109,7 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+  flex-shrink: 0;
 }
 
 .scrubberRow {
@@ -135,11 +138,12 @@
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: var(--space-2);
+  gap: var(--space-1);
+  flex-shrink: 0;
 }
 
 .pillBtn {
-  min-height: 36px;
+  min-height: var(--touch-target);
   padding: 0 var(--space-3);
   border-radius: var(--radius-pill);
   border: 1px solid var(--border-strong);
@@ -163,6 +167,29 @@
   width: 84px;
   accent-color: var(--accent);
   cursor: pointer;
+}
+
+@media (max-width: 1180px) {
+  .bar {
+    grid-template-columns: minmax(140px, 1fr) minmax(230px, 1.1fr) auto;
+    padding: 0 var(--space-3);
+    gap: var(--space-2);
+  }
+  .volRange {
+    display: none;
+  }
+  .transport {
+    gap: var(--space-1);
+  }
+}
+
+@media (max-width: 900px) {
+  .pillLabel {
+    display: none;
+  }
+  .pillBtn {
+    padding: 0 11px;
+  }
 }
 
 @media (max-width: 768px) {

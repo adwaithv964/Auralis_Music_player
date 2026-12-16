@@ -53,6 +53,7 @@ function ShelfSection({
   onLoadMore,
 }: ShelfSectionProps) {
   const rowRef = useRef<HTMLDivElement>(null);
+  const sentinelRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
 
   const scrollShelf = (dir: -1 | 1) => {
@@ -65,6 +66,23 @@ function ShelfSection({
     setExpanded(true);
     onLoadMore?.();
   };
+
+  useEffect(() => {
+    if (!expanded || !hasMore || pageState?.loading || pageState?.error || !onLoadMore) return;
+    const node = sentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const scrollRoot = document.querySelector('main#main-content');
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          onLoadMore();
+        }
+      },
+      { root: scrollRoot, rootMargin: '200px' },
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [expanded, hasMore, pageState?.loading, pageState?.error, onLoadMore]);
 
   const resolvedEndReason = pageState?.endReason || endReason;
 
@@ -144,6 +162,9 @@ function ShelfSection({
               {pageState?.loading ? 'Loading more…' : `Load more ${title}`}
             </button>
           )}
+          {expanded && hasMore && !pageState?.error && (
+            <div ref={sentinelRef} style={{ width: '100%', height: 1 }} aria-hidden="true" />
+          )}
           {pageState?.error && (
             <div className={styles.shelfErrorRow} role="alert">
               <span>{pageState.error}</span>
@@ -173,10 +194,13 @@ export function HomePage() {
   const setMood = useUiStore((s) => s.setMood);
   const loadHomeData = useUiStore((s) => s.loadHomeData);
   const loadMoreShelf = useUiStore((s) => s.loadMoreShelf);
+  const loadMoreHomeExplore = useUiStore((s) => s.loadMoreHomeExplore);
   const shelvesData = useUiStore((s) => s.shelvesData);
   const shelvesFetchedAt = useUiStore((s) => s.shelvesFetchedAt);
   const shelfPagination = useUiStore((s) => s.shelfPagination);
+  const homeExplore = useUiStore((s) => s.homeExplore);
   const moodTracks = useUiStore((s) => s.moodTracks);
+  const exploreSentinelRef = useRef<HTMLDivElement>(null);
   const isLoadingCatalog = useUiStore((s) => s.isLoadingCatalog);
   const playTrackList = useUiStore((s) => s.playTrackList);
   const navigate = useUiStore((s) => s.navigate);
@@ -249,7 +273,53 @@ export function HomePage() {
   const heading =
     normalizedLang === 'All' ? 'Listen Across Languages' : `${normalizedLang} Music`;
   const showingSkeleton =
-    isLoadingCatalog && (mood ? moodTracks.length === 0 : activeShelves.length === 0);
+    (isLoadingCatalog || (!mood && !shelvesData)) &&
+    (mood ? moodTracks.length === 0 : activeShelves.length === 0);
+
+  const hasAnyMoreShelves = useMemo(
+    () => activeShelves.some((s) => Boolean(s.hasMore && s.nextCursor)),
+    [activeShelves],
+  );
+  const exploreState =
+    homeExplore.initializedLang === langKey ? homeExplore : null;
+  const exploreTracks = exploreState?.tracks ?? [];
+  const exploreCanLoadMore =
+    !mood &&
+    activeShelves.length > 0 &&
+    (exploreState
+      ? !exploreState.exhausted && Object.values(exploreState.cursors).some(Boolean)
+      : hasAnyMoreShelves);
+
+  useEffect(() => {
+    if (
+      !exploreCanLoadMore ||
+      exploreState?.loading ||
+      exploreState?.error ||
+      exploreTracks.length >= 48
+    ) {
+      return;
+    }
+    const node = exploreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const scrollRoot = document.querySelector('main#main-content');
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          void loadMoreHomeExplore(normalizedLang);
+        }
+      },
+      { root: scrollRoot, rootMargin: '240px' },
+    );
+    obs.observe(node);
+    return () => obs.disconnect();
+  }, [
+    exploreCanLoadMore,
+    exploreState?.loading,
+    exploreState?.error,
+    exploreTracks.length,
+    normalizedLang,
+    loadMoreHomeExplore,
+  ]);
 
   return (
     <div className={styles.page}>
@@ -338,7 +408,11 @@ export function HomePage() {
           <h2 className={styles.shelfTitle}>Loading shelves</h2>
           <div className={styles.shelfRow}>
             {Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className={styles.skeletonCard} />
+              <div key={i} className={styles.skeletonCard} aria-hidden="true">
+                <div className={styles.skeletonArt} />
+                <div className={styles.skeletonLine} />
+                <div className={styles.skeletonLineShort} />
+              </div>
             ))}
           </div>
         </section>
@@ -433,6 +507,83 @@ export function HomePage() {
                   </button>
                 ))}
               </div>
+            </section>
+          )}
+
+          {activeShelves.length > 0 && (hasAnyMoreShelves || exploreTracks.length > 0 || exploreState?.exhausted) && (
+            <section
+              className={styles.shelf}
+              aria-label="Keep exploring"
+              data-testid="home-explore-section"
+            >
+              <div className={styles.shelfHeader}>
+                <div className={styles.shelfTitleWrap}>
+                  <h2 className={styles.shelfTitle}>Keep exploring</h2>
+                  <p className={styles.shelfSubtitle}>
+                    More verified {normalizedLang === 'All' ? 'catalogue' : normalizedLang} tracks
+                  </p>
+                </div>
+              </div>
+
+              {exploreTracks.length > 0 && (
+                <div className={styles.cardGrid}>
+                  {exploreTracks.map((track) => (
+                    <TrackCard
+                      key={`explore-${track.id}`}
+                      track={track}
+                      isActive={currentTrackId === track.id}
+                      isPlaying={isPlaying}
+                      onPlay={(t) => void playTrackList(exploreTracks, t)}
+                    />
+                  ))}
+                </div>
+              )}
+
+              {exploreState?.loading && (
+                <div className={styles.cardGrid} aria-label="Loading more tracks">
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={`exp-skel-${i}`} className={styles.skeletonCard} aria-hidden="true">
+                      <div className={styles.skeletonArt} />
+                      <div className={styles.skeletonLine} />
+                      <div className={styles.skeletonLineShort} />
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className={styles.shelfPagination}>
+                {exploreCanLoadMore && !exploreState?.error && (
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    disabled={Boolean(exploreState?.loading)}
+                    onClick={() => void loadMoreHomeExplore(normalizedLang)}
+                  >
+                    {exploreState?.loading ? 'Loading more…' : 'Load more tracks'}
+                  </button>
+                )}
+                {exploreState?.error && (
+                  <div className={styles.shelfErrorRow} role="alert">
+                    <span>{exploreState.error}</span>
+                    <button
+                      type="button"
+                      className={styles.secondaryBtn}
+                      onClick={() => void loadMoreHomeExplore(normalizedLang)}
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!exploreCanLoadMore && (
+                  <p className={styles.shelfEndState}>
+                    {exploreState?.endReason || `You're caught up on ${normalizedLang} discovery.`}
+                  </p>
+                )}
+              </div>
+
+              {exploreCanLoadMore && !exploreState?.error && (
+                <div ref={exploreSentinelRef} style={{ height: 1 }} aria-hidden="true" />
+              )}
             </section>
           )}
         </>

@@ -4,7 +4,7 @@ import {
   usePlayerStore,
   useUiStore,
 } from '../../stores';
-import { artThumb } from '../../utils/artwork';
+import { artThumb, cleanTrackTitle } from '../../utils/artwork';
 import {
   HeartIcon,
   HomeIcon,
@@ -13,6 +13,7 @@ import {
   PlayIcon,
   SearchIcon,
 } from '../ui/Icons';
+import { TrackArtwork } from '../ui/TrackArtwork';
 import styles from './MobileNav.module.css';
 
 export function MobileNav() {
@@ -45,19 +46,16 @@ export function MobileNav() {
           aria-label={`Open Now Playing: ${currentTrack.title}`}
         >
           <div className={styles.miniLeft}>
-            {currentTrack.artworkUrl ? (
-              <img
-                src={artThumb(currentTrack.artworkUrl)}
+            <div className={styles.miniCover}>
+              <TrackArtwork
+                src={currentTrack.artworkUrl ? artThumb(currentTrack.artworkUrl) : ''}
                 alt=""
-                className={styles.miniCover}
-                loading="lazy"
-                decoding="async"
+                eager
+                iconSize={16}
               />
-            ) : (
-              <div className={styles.miniCover} />
-            )}
+            </div>
             <div className={styles.miniMeta}>
-              <span className={styles.miniTitle}>{currentTrack.title}</span>
+              <span className={styles.miniTitle}>{cleanTrackTitle(currentTrack.title)}</span>
               <span className={styles.miniArtist}>{currentTrack.artist}</span>
             </div>
           </div>

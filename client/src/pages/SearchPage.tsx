@@ -195,7 +195,7 @@ export function SearchPage() {
   const searchError = reqKey && searchState.reqKey === reqKey ? searchState.error : null;
 
   useEffect(() => {
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
     debouncerRef.current = createDebouncedAggregatedSearch(
       musicProvider as JioSaavnProvider,
       200,
@@ -663,6 +663,7 @@ export function SearchPage() {
                               isActive={currentTrackId === t.id}
                               isPlaying={isPlaying}
                               isLiked={favorites.includes(t.id)}
+                              hideAlbum
                               onPlay={(track) => void playTrackList(songs, track)}
                               onToggleLike={(track) => void toggleFavorite(track)}
                               onOpenMenu={(track, x, y) => openContextMenu({ track, x, y })}

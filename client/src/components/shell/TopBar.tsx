@@ -94,7 +94,20 @@ export function TopBar() {
           )}
         </div>
       ) : (
-        <div style={{ flex: 1 }} />
+        <>
+          <button
+            type="button"
+            className={styles.mobileBrandBtn}
+            onClick={() => navigate({ page: 'home' })}
+            aria-label="Auralis Home"
+          >
+            <span className={styles.avatar} aria-hidden="true">
+              A
+            </span>
+            <span>Auralis</span>
+          </button>
+          <div style={{ flex: 1 }} />
+        </>
       )}
 
       <div className={styles.profileWrap} ref={menuWrapRef}>

@@ -260,6 +260,11 @@ export function AppShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [navigate]);
 
+  useEffect(() => {
+    const mainEl = document.getElementById('main-content');
+    if (mainEl) mainEl.scrollTop = 0;
+  }, [route.page, route.id]);
+
   const renderPage = () => {
     switch (route.page) {
       case 'search':

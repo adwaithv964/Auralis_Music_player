@@ -35,10 +35,10 @@ Use this checklist during `/next`. Mark each item only after test evidence exist
 - [x] AudioEngine/DSP paths remain untouched.
 
 ## Phase 15 — UI and browsing
-- [ ] Home, Search, Library, Settings, player and video have desktop/mobile screenshots.
-- [ ] Existing features and routes remain available.
-- [ ] Long Home/search lists continue using real provider pagination without repeated pages.
-- [ ] Accessibility, focus, touch targets, reduced motion and no horizontal overflow verified.
+- [x] Home, Search, Library, Settings, player and video have desktop/mobile screenshots.
+- [x] Existing features and routes remain available.
+- [x] Long Home/search lists continue using real provider pagination without repeated pages.
+- [x] Accessibility, focus, touch targets, reduced motion and no horizontal overflow verified.
 
 ## Phase 16 — error audit
 - [ ] Lyrics 404, empty media src and postMessage origin are traced and handled correctly.

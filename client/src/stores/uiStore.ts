@@ -26,6 +26,7 @@ export interface AppRoute {
 export type LibraryFilter = 'all' | 'playlists' | 'albums' | 'artists';
 export type LibrarySort = 'recent' | 'alpha' | 'count';
 export type RightPanelMode = 'closed' | 'now' | 'queue';
+export type OverlaySheetTab = 'art' | 'video' | 'queue';
 
 export function parseHash(hash: string): AppRoute {
   const clean = hash.replace(/^#\/?/, '').trim();
@@ -68,6 +69,28 @@ export interface ShelfPaginationState {
   endReason: string | null;
 }
 
+export interface HomeExploreState {
+  tracks: Track[];
+  cursors: Record<string, string | null>;
+  shelfIndex: number;
+  initializedLang: string | null;
+  loading: boolean;
+  error: string | null;
+  exhausted: boolean;
+  endReason: string | null;
+}
+
+const EMPTY_HOME_EXPLORE: HomeExploreState = {
+  tracks: [],
+  cursors: {},
+  shelfIndex: 0,
+  initializedLang: null,
+  loading: false,
+  error: null,
+  exhausted: false,
+  endReason: null,
+};
+
 interface ContextMenuState {
   track: Track;
   x: number;
@@ -81,6 +104,7 @@ interface UiState {
   libraryFilter: LibraryFilter;
   librarySort: LibrarySort;
   rightPanel: RightPanelMode;
+  nowOverlayTab: OverlaySheetTab;
   mobileNowOpen: boolean;
   soundSheetOpen: boolean;
   fullscreenNowOpen: boolean;
@@ -92,6 +116,7 @@ interface UiState {
   shelvesEtag: string | null;
   shelvesFetchedAt: number;
   shelfPagination: Record<string, ShelfPaginationState>;
+  homeExplore: HomeExploreState;
   moodTracks: Track[];
   isLoadingCatalog: boolean;
   contextMenu: ContextMenuState | null;
@@ -105,6 +130,7 @@ interface UiState {
   setLibrarySort: (sort: LibrarySort) => void;
   setRightPanel: (mode: RightPanelMode) => void;
   toggleRightPanel: (mode: 'now' | 'queue') => void;
+  setNowOverlayTab: (tab: OverlaySheetTab) => void;
   setMobileNowOpen: (open: boolean) => void;
   setSoundSheetOpen: (open: boolean) => void;
   setFullscreenNowOpen: (open: boolean) => void;
@@ -121,6 +147,7 @@ interface UiState {
     options?: { force?: boolean; background?: boolean },
   ) => Promise<void>;
   loadMoreShelf: (shelfName: string, language: string) => Promise<void>;
+  loadMoreHomeExplore: (language: string) => Promise<void>;
   resetUiForIdentity: (options?: { resetRoute?: boolean }) => void;
   playTrackList: (tracks: Track[], startTrack: Track) => Promise<void>;
   toggleFavorite: (track: Track) => Promise<void>;
@@ -128,6 +155,7 @@ interface UiState {
 
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 const shelfMoreControllers = new Map<string, AbortController>();
+let homeExploreController: AbortController | null = null;
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' },
@@ -135,6 +163,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   libraryFilter: 'all',
   librarySort: 'recent',
   rightPanel: useSettingsStore.getState().defaultRightPanel,
+  nowOverlayTab: 'art',
   mobileNowOpen: false,
   soundSheetOpen: false,
   fullscreenNowOpen: false,
@@ -147,6 +176,7 @@ export const useUiStore = create<UiState>((set, get) => ({
   shelvesEtag: null,
   shelvesFetchedAt: 0,
   shelfPagination: {},
+  homeExplore: EMPTY_HOME_EXPLORE,
   moodTracks: [],
   isLoadingCatalog: false,
   contextMenu: null,
@@ -192,14 +222,38 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   setRightPanel: (rightPanel) => set({ rightPanel }),
 
-  toggleRightPanel: (mode) =>
-    set((s) => ({ rightPanel: s.rightPanel === mode ? 'closed' : mode })),
+  setNowOverlayTab: (nowOverlayTab) => set({ nowOverlayTab }),
 
-  setMobileNowOpen: (mobileNowOpen) => set({ mobileNowOpen }),
+  toggleRightPanel: (mode) => {
+    const compactViewport =
+      typeof window !== 'undefined' && Boolean(window.matchMedia?.('(max-width: 1024px)').matches);
+    if (compactViewport) {
+      const targetTab: OverlaySheetTab = mode === 'queue' ? 'queue' : 'art';
+      set((s) => {
+        const isAlreadyShowing = (s.fullscreenNowOpen || s.mobileNowOpen) && s.nowOverlayTab === targetTab;
+        if (isAlreadyShowing) {
+          return { fullscreenNowOpen: false, mobileNowOpen: false };
+        }
+        return { fullscreenNowOpen: true, nowOverlayTab: targetTab };
+      });
+      return;
+    }
+    set((s) => ({ rightPanel: s.rightPanel === mode ? 'closed' : mode }));
+  },
+
+  setMobileNowOpen: (mobileNowOpen) =>
+    set((s) => ({
+      mobileNowOpen,
+      nowOverlayTab: mobileNowOpen ? s.nowOverlayTab : 'art',
+    })),
 
   setSoundSheetOpen: (soundSheetOpen) => set({ soundSheetOpen }),
 
-  setFullscreenNowOpen: (fullscreenNowOpen) => set({ fullscreenNowOpen }),
+  setFullscreenNowOpen: (fullscreenNowOpen) =>
+    set((s) => ({
+      fullscreenNowOpen,
+      nowOverlayTab: fullscreenNowOpen ? s.nowOverlayTab : 'art',
+    })),
 
   setMood: (mood) => {
     set({ mood, ...(mood ? {} : { moodTracks: [] }) });
@@ -274,11 +328,16 @@ export const useUiStore = create<UiState>((set, get) => ({
             set({ shelvesFetchedAt: Date.now() });
             return;
           }
+          if (homeExploreController) {
+            homeExploreController.abort();
+            homeExploreController = null;
+          }
           set({
             shelvesData: res.data,
             shelvesEtag: res.etag,
             shelvesFetchedAt: Date.now(),
             shelfPagination: {},
+            homeExplore: EMPTY_HOME_EXPLORE,
             moodTracks: [],
           });
           return;
@@ -380,11 +439,150 @@ export const useUiStore = create<UiState>((set, get) => ({
     }
   },
 
+  loadMoreHomeExplore: async (language) => {
+    if (!musicProvider.shelvesMore) return;
+    const startEpoch = getApiSessionEpoch();
+    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const state = get();
+    const shelvesData = state.shelvesData;
+    if (!shelvesData || shelvesData.language !== normLang) return;
+
+    const currentExplore =
+      state.homeExplore.initializedLang === normLang
+        ? state.homeExplore
+        : {
+            ...EMPTY_HOME_EXPLORE,
+            initializedLang: normLang,
+            cursors: Object.fromEntries(
+              shelvesData.shelves
+                .filter((s) => s.hasMore && s.nextCursor)
+                .sort((a, b) => {
+                  const rank = (name: string) =>
+                    name === 'newReleases' ? 0 : name === 'trending' ? 1 : 2;
+                  return rank(a.name) - rank(b.name);
+                })
+                .map((s) => [s.name, s.nextCursor ?? null]),
+            ),
+          };
+
+    if (currentExplore.loading || currentExplore.exhausted) return;
+
+    const shelfOrder = Object.keys(currentExplore.cursors);
+    const activeEntries = shelfOrder.filter((name) => Boolean(currentExplore.cursors[name]));
+    if (activeEntries.length === 0) {
+      set({
+        homeExplore: {
+          ...currentExplore,
+          loading: false,
+          exhausted: true,
+          endReason: `You're caught up on ${language} discovery.`,
+        },
+      });
+      return;
+    }
+
+    if (homeExploreController) homeExploreController.abort();
+    const ctrl = new AbortController();
+    homeExploreController = ctrl;
+
+    set({
+      homeExplore: {
+        ...currentExplore,
+        loading: true,
+        error: null,
+      },
+    });
+
+    try {
+      const nextCursors = { ...currentExplore.cursors };
+      let added: Track[] = [];
+      let lastEndReason: string | null = null;
+      const seenIds = new Set<string>([
+        ...shelvesData.shelves.flatMap((s) => s.tracks.map((t) => t.id)),
+        ...currentExplore.tracks.map((t) => t.id),
+      ]);
+
+      // Walk through available shelf cursors (bounded to <= 3 shelves per call)
+      let attempts = 0;
+      for (const shelfName of shelfOrder) {
+        const cursor = nextCursors[shelfName];
+        if (!cursor || attempts >= 3) continue;
+        attempts += 1;
+
+        const res = await musicProvider.shelvesMore(shelfName, {
+          language: normLang,
+          cursor,
+          excludeIds: Array.from(seenIds),
+          signal: ctrl.signal,
+        });
+
+        if (getApiSessionEpoch() !== startEpoch) return;
+        const latestShelves = get().shelvesData;
+        if (!latestShelves || latestShelves.language !== normLang) return;
+
+        nextCursors[shelfName] = res.hasMore && res.nextCursor ? res.nextCursor : null;
+        if (res.endReason) lastEndReason = res.endReason;
+
+        const fresh = res.items.filter((t) => {
+          if (!t?.id || seenIds.has(t.id)) return false;
+          seenIds.add(t.id);
+          return true;
+        });
+
+        if (fresh.length > 0) {
+          added = [...added, ...fresh];
+          break;
+        }
+      }
+
+      const anyRemaining = Object.values(nextCursors).some(Boolean);
+      set((s) => {
+        const prevTracks =
+          s.homeExplore.initializedLang === normLang ? s.homeExplore.tracks : [];
+        const prevIds = new Set(prevTracks.map((t) => t.id));
+        const uniqueAdded = added.filter((t) => !prevIds.has(t.id));
+        return {
+          homeExplore: {
+            tracks: [...prevTracks, ...uniqueAdded],
+            cursors: nextCursors,
+            shelfIndex: currentExplore.shelfIndex + 1,
+            initializedLang: normLang,
+            loading: false,
+            error: null,
+            exhausted: !anyRemaining,
+            endReason: !anyRemaining
+              ? lastEndReason || `You've reached the end of verified ${language} tracks.`
+              : null,
+          },
+        };
+      });
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      if (getApiSessionEpoch() !== startEpoch) return;
+      set((s) => ({
+        homeExplore: {
+          ...s.homeExplore,
+          initializedLang: normLang,
+          loading: false,
+          error: 'Could not load additional tracks.',
+        },
+      }));
+    } finally {
+      if (homeExploreController === ctrl) {
+        homeExploreController = null;
+      }
+    }
+  },
+
   resetUiForIdentity: ({ resetRoute = false } = {}) => {
     for (const ctrl of shelfMoreControllers.values()) {
       ctrl.abort();
     }
     shelfMoreControllers.clear();
+    if (homeExploreController) {
+      homeExploreController.abort();
+      homeExploreController = null;
+    }
     if (toastTimer) {
       clearTimeout(toastTimer);
       toastTimer = null;
@@ -396,6 +594,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       libraryFilter: 'all',
       librarySort: 'recent',
       rightPanel: settingsState.defaultRightPanel,
+      nowOverlayTab: 'art',
       mobileNowOpen: false,
       soundSheetOpen: false,
       fullscreenNowOpen: false,
@@ -407,6 +606,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       shelvesEtag: null,
       shelvesFetchedAt: 0,
       shelfPagination: {},
+      homeExplore: EMPTY_HOME_EXPLORE,
       moodTracks: [],
       isLoadingCatalog: false,
       contextMenu: null,

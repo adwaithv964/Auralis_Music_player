@@ -3,30 +3,10 @@
   flex-direction: column;
   gap: 24px;
   padding-bottom: 24px;
-  animation: pageCrossfade var(--motion-base) var(--ease-out);
-}
-
-@keyframes pageCrossfade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
 }
 
 :global([data-density="compact"]) .page {
   gap: 16px;
-}
-
-:global([data-reduced-motion="true"]) .page {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .page {
-    animation: none;
-  }
 }
 
 /* Home header & language bar */
@@ -70,12 +50,19 @@
 /* Segmented language switch */
 .langSwitch {
   display: inline-flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
   gap: 4px;
   padding: 4px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
+}
+
+.langSwitch::-webkit-scrollbar {
+  display: none;
 }
 
 .langBtn {
@@ -87,6 +74,8 @@
   color: var(--text-secondary);
   font-size: 13px;
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
@@ -321,8 +310,8 @@
   position: absolute;
   top: 34%;
   z-index: 4;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid var(--border-strong);
   background: var(--bg-surface-elevated);
@@ -494,6 +483,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+}
+
+.searchControlsRow .moodStrip {
+  max-width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
 }
 
 .recentWrap {
@@ -870,25 +866,55 @@
   gap: 8px;
 }
 
-.skeletonRow,
-.skeletonCard {
+.skeletonRow {
   position: relative;
   overflow: hidden;
+  height: var(--row-height);
   background: var(--bg-surface-elevated);
   border-radius: var(--radius-sm);
 }
 
-.skeletonRow {
-  height: var(--row-height);
+.skeletonCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
 }
 
-.skeletonCard {
+.skeletonArt {
+  position: relative;
+  overflow: hidden;
+  width: 100%;
   aspect-ratio: 1;
   border-radius: 8px;
+  background: var(--bg-surface-elevated);
+}
+
+.skeletonLine,
+.skeletonLineShort {
+  position: relative;
+  overflow: hidden;
+  height: 14px;
+  border-radius: 4px;
+  background: var(--bg-surface-elevated);
+}
+
+.skeletonLine {
+  width: 78%;
+  margin-top: 2px;
+}
+
+.skeletonLineShort {
+  width: 54%;
+  height: 12px;
 }
 
 .skeletonRow::after,
-.skeletonCard::after {
+.skeletonArt::after,
+.skeletonLine::after,
+.skeletonLineShort::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -904,14 +930,18 @@
 }
 
 :global([data-reduced-motion="true"]) .skeletonRow::after,
-:global([data-reduced-motion="true"]) .skeletonCard::after {
+:global([data-reduced-motion="true"]) .skeletonArt::after,
+:global([data-reduced-motion="true"]) .skeletonLine::after,
+:global([data-reduced-motion="true"]) .skeletonLineShort::after {
   animation: none;
   transform: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .skeletonRow::after,
-  .skeletonCard::after {
+  .skeletonArt::after,
+  .skeletonLine::after,
+  .skeletonLineShort::after {
     animation: none;
     transform: none;
   }

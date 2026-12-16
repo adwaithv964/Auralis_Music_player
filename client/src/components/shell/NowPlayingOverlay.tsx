@@ -11,7 +11,7 @@ import {
   useSettingsStore,
   useUiStore,
 } from '../../stores';
-import { artLarge, artThumb, formatTime } from '../../utils/artwork';
+import { artLarge, artThumb, cleanTrackTitle, formatTime } from '../../utils/artwork';
 import {
   ChevronDownIcon,
   CloseIcon,
@@ -25,6 +25,7 @@ import {
   ShuffleIcon,
   SlidersIcon,
 } from '../ui/Icons';
+import { TrackArtwork } from '../ui/TrackArtwork';
 import styles from './NowPlayingOverlay.module.css';
 
 const MusicVideoTab = lazy(() =>
@@ -79,7 +80,8 @@ export function NowPlayingOverlay() {
   const favorites = useLibraryStore((s) => s.favorites);
   const activeProfile = useSettingsStore((s) => s.dsp.activeProfile);
 
-  const [tab, setTab] = useState<'art' | 'video' | 'queue'>('art');
+  const tab = useUiStore((s) => s.nowOverlayTab);
+  const setTab = useUiStore((s) => s.setNowOverlayTab);
   const [videoTheater, setVideoTheater] = useState(false);
   const [noMatchMap, setNoMatchMap] = useState<Record<string, true>>({});
   const [lyricsState, setLyricsState] = useState<{ trackId: string; lines: string[] | null }>({
@@ -102,13 +104,15 @@ export function NowPlayingOverlay() {
       if (!res.found && res.status === 'no_match') {
         setNoMatchMap((prev) => (prev[currentTrack.id] ? prev : { ...prev, [currentTrack.id]: true }));
         setVideoTheater(false);
-        setTab((prev) => (prev === 'video' ? 'art' : prev));
+        if (useUiStore.getState().nowOverlayTab === 'video') {
+          setTab('art');
+        }
       }
     });
     return () => {
       active = false;
     };
-  }, [isOpen, currentTrack]);
+  }, [isOpen, currentTrack, setTab]);
 
   useEffect(() => {
     if (!isOpen || !currentTrack?.id || !musicProvider.lyrics) return;
@@ -244,20 +248,16 @@ export function NowPlayingOverlay() {
                   cursor: 'pointer',
                 }}
               >
-                {t.artworkUrl ? (
-                  <img
-                    src={artThumb(t.artworkUrl)}
+                <div style={{ width: 40, height: 40, borderRadius: 4, overflow: 'hidden', flexShrink: 0 }}>
+                  <TrackArtwork
+                    src={t.artworkUrl ? artThumb(t.artworkUrl) : ''}
                     alt=""
-                    loading="lazy"
-                    decoding="async"
-                    style={{ width: 40, height: 40, borderRadius: 4, objectFit: 'cover' }}
+                    iconSize={15}
                   />
-                ) : (
-                  <span style={{ width: 40, height: 40, borderRadius: 4, background: 'var(--bg-surface-elevated)', flexShrink: 0 }} />
-                )}
+                </div>
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span style={{ display: 'block', fontWeight: 600, fontSize: 'var(--text-sm)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                    {t.title}
+                    {cleanTrackTitle(t.title)}
                   </span>
                   <span style={{ display: 'block', fontSize: 'var(--text-xs)', color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                     {t.artist}
@@ -269,19 +269,17 @@ export function NowPlayingOverlay() {
         ) : (
           <>
             <div className={styles.sleeve}>
-              {currentTrack.artworkUrl && (
-                <img
-                  src={artLarge(currentTrack.artworkUrl)}
-                  alt={currentTrack.title}
-                  className={styles.sleeveImg}
-                  decoding="async"
-                />
-              )}
+              <TrackArtwork
+                src={currentTrack.artworkUrl ? artLarge(currentTrack.artworkUrl) : ''}
+                alt={cleanTrackTitle(currentTrack.title)}
+                eager
+                iconSize={44}
+              />
             </div>
 
             <div className={styles.metaRow}>
               <div style={{ minWidth: 0 }}>
-                <h2 className={styles.title}>{currentTrack.title}</h2>
+                <h2 className={styles.title}>{cleanTrackTitle(currentTrack.title)}</h2>
                 <p className={styles.artist}>
                   {currentTrack.artist}
                   {currentTrack.album ? ` · ${currentTrack.album}` : ''}

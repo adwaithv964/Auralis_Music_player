@@ -78,6 +78,34 @@
   transform: translateY(0);
 }
 
+@media (hover: none), (pointer: coarse) {
+  .playFab {
+    opacity: 0.94;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .playFab {
+    transition: none;
+  }
+  .card:hover,
+  .card:focus-within {
+    transform: none;
+  }
+}
+
+:global([data-reduced-motion="true"]) .card,
+:global([data-reduced-motion="true"]) .playFab {
+  transition: none;
+}
+
+:global([data-reduced-motion="true"]) .card:hover,
+:global([data-reduced-motion="true"]) .card:focus-within {
+  transform: none;
+}
+
 .meta {
   display: flex;
   flex-direction: column;

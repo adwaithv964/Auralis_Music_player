@@ -9,8 +9,9 @@ import {
   useSettingsStore,
   useUiStore,
 } from '../../stores';
-import { artLarge, artThumb } from '../../utils/artwork';
+import { artLarge, artThumb, cleanTrackTitle } from '../../utils/artwork';
 import { CloseIcon } from '../ui/Icons';
+import { TrackArtwork } from '../ui/TrackArtwork';
 import styles from './RightPanel.module.css';
 
 const MusicVideoTab = lazy(() =>
@@ -175,18 +176,16 @@ export function RightPanel() {
               ) : (
                 <>
                   <div className={styles.artBox}>
-                    {currentTrack.artworkUrl && (
-                      <img
-                        src={artLarge(currentTrack.artworkUrl)}
-                        alt={currentTrack.title}
-                        className={styles.artImg}
-                        decoding="async"
-                      />
-                    )}
+                    <TrackArtwork
+                      src={currentTrack.artworkUrl ? artLarge(currentTrack.artworkUrl) : ''}
+                      alt={cleanTrackTitle(currentTrack.title)}
+                      eager
+                      iconSize={36}
+                    />
                   </div>
 
                   <div>
-                    <h2 className={styles.title}>{currentTrack.title}</h2>
+                    <h2 className={styles.title}>{cleanTrackTitle(currentTrack.title)}</h2>
                     <button
                       type="button"
                       className={styles.albumLink}
@@ -246,20 +245,16 @@ export function RightPanel() {
                         style={{ cursor: 'pointer', padding: 0 }}
                         onClick={() => void auralisEngine.playTrack(nextTrack)}
                       >
-                        {nextTrack.artworkUrl ? (
-                          <img
-                            src={artThumb(nextTrack.artworkUrl)}
+                        <div className={styles.queueThumb}>
+                          <TrackArtwork
+                            src={nextTrack.artworkUrl ? artThumb(nextTrack.artworkUrl) : ''}
                             alt=""
-                            className={styles.queueThumb}
-                            loading="lazy"
-                            decoding="async"
+                            iconSize={14}
                           />
-                        ) : (
-                          <div className={styles.queueThumb} />
-                        )}
+                        </div>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                            {nextTrack.title}
+                            {cleanTrackTitle(nextTrack.title)}
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                             {nextTrack.artist}
@@ -327,20 +322,16 @@ export function RightPanel() {
                     }}
                     onDragEnd={() => setDragIdx(null)}
                   >
-                    {t.artworkUrl ? (
-                      <img
-                        src={artThumb(t.artworkUrl)}
+                    <div className={styles.queueThumb}>
+                      <TrackArtwork
+                        src={t.artworkUrl ? artThumb(t.artworkUrl) : ''}
                         alt=""
-                        className={styles.queueThumb}
-                        loading="lazy"
-                        decoding="async"
+                        iconSize={14}
                       />
-                    ) : (
-                      <div className={styles.queueThumb} />
-                    )}
+                    </div>
                     <div style={{ minWidth: 0 }} onClick={() => void auralisEngine.playTrack(t)}>
                       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {t.title}
+                        {cleanTrackTitle(t.title)}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {t.artist}
@@ -391,20 +382,16 @@ export function RightPanel() {
                     style={{ cursor: 'pointer' }}
                     onClick={() => void auralisEngine.playTrack(t)}
                   >
-                    {t.artworkUrl ? (
-                      <img
-                        src={artThumb(t.artworkUrl)}
+                    <div className={styles.queueThumb}>
+                      <TrackArtwork
+                        src={t.artworkUrl ? artThumb(t.artworkUrl) : ''}
                         alt=""
-                        className={styles.queueThumb}
-                        loading="lazy"
-                        decoding="async"
+                        iconSize={14}
                       />
-                    ) : (
-                      <div className={styles.queueThumb} />
-                    )}
+                    </div>
                     <div style={{ minWidth: 0 }}>
                       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                        {t.title}
+                        {cleanTrackTitle(t.title)}
                       </div>
                       <div style={{ fontSize: 11, color: 'var(--text-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {t.artist}

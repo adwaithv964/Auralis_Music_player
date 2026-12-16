@@ -38,9 +38,9 @@
     width: 40px;
     height: 40px;
     border-radius: 4px;
+    overflow: hidden;
     background: var(--bg-surface-elevated);
     border: 1px solid var(--border-hairline);
-    object-fit: cover;
     flex-shrink: 0;
   }
 

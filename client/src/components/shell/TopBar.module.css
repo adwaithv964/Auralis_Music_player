@@ -7,7 +7,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 12px 26px;
-  margin: -22px -26px 18px;
+  margin: 0 -26px 18px;
   background: var(--bg-surface);
   border-bottom: 1px solid var(--border-hairline);
 }
@@ -188,18 +188,37 @@
   outline: var(--focus-ring);
 }
 
+.mobileBrandBtn {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .topBar {
-    margin: -16px -14px 18px;
+    margin: 0 -14px 14px;
     padding: 10px 14px;
   }
   .navGroup {
     display: none;
   }
+  .mobileBrandBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--touch-target);
+    padding: 0 4px 0 0;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--text-base);
+    font-weight: 700;
+    cursor: pointer;
+  }
   .profileName {
     display: none;
   }
   .profileBtn {
+    min-width: var(--touch-target);
+    justify-content: center;
     padding: 4px;
   }
 }

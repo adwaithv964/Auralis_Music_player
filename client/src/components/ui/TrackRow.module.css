@@ -11,6 +11,10 @@
   transition: background var(--motion-fast) var(--ease-out);
 }
 
+.rowCompact {
+  grid-template-columns: 32px 40px minmax(0, 1fr) 44px 52px 44px;
+}
+
 .row:hover,
 .row:focus-within {
   background: var(--bg-surface-hover);

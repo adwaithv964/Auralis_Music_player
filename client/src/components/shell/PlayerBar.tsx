@@ -24,6 +24,7 @@ import {
   TimerIcon,
   VolumeIcon,
 } from '../ui/Icons';
+import { TrackArtwork } from '../ui/TrackArtwork';
 import styles from './PlayerBar.module.css';
 
 function ScrubberClock() {
@@ -92,15 +93,12 @@ export function PlayerBar() {
               onClick={() => toggleRightPanel('now')}
               aria-label="Toggle Now Playing panel"
             >
-              {currentTrack.artworkUrl && (
-                <img
-                  src={artThumb(currentTrack.artworkUrl)}
-                  alt={currentTrack.title}
-                  className={styles.cover}
-                  loading="lazy"
-                  decoding="async"
-                />
-              )}
+              <TrackArtwork
+                src={currentTrack.artworkUrl ? artThumb(currentTrack.artworkUrl) : ''}
+                alt={cleanTrackTitle(currentTrack.title)}
+                eager
+                iconSize={18}
+              />
             </button>
             <div className={styles.trackMeta}>
               <button
@@ -195,7 +193,7 @@ export function PlayerBar() {
           aria-label="Open Sound settings"
         >
           <SlidersIcon size={15} />
-          <span>{engineOn ? presetName : 'Sound'}</span>
+          <span className={styles.pillLabel}>{engineOn ? presetName : 'Sound'}</span>
         </button>
 
         <button
