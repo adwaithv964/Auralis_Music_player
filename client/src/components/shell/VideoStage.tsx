@@ -18,6 +18,7 @@ export interface YTPlayerInstance {
   pauseVideo?: () => void;
   seekTo?: (seconds: number, allowSeekAhead?: boolean) => void;
   setSize?: (width: number, height: number) => void;
+  getIframe?: () => HTMLIFrameElement | null;
   getCurrentTime?: () => number;
   getPlayerState?: () => number;
   destroy?: () => void;
@@ -109,10 +110,12 @@ export function VideoStage({
   const stageRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
   const mediaKey = `${sourceType}:${videoId ?? videoUrl ?? ''}`;
-  const [readyFor, setReadyFor] = useState<string>('');
+  const [hasFrameFor, setHasFrameFor] = useState<string>('');
   const [blockedFor, setBlockedFor] = useState<string>('');
-  const ready = readyFor === mediaKey;
-  const autoplayBlocked = blockedFor === mediaKey && isAudioPlaying;
+  const [errorFor, setErrorFor] = useState<string>('');
+  const hasFrame = hasFrameFor === mediaKey;
+  const hasError = errorFor === mediaKey;
+  const autoplayBlocked = !hasError && blockedFor === mediaKey && isAudioPlaying;
 
   const getStartRef = useRef(getStartSeconds);
   const isAudioPlayingRef = useRef(isAudioPlaying);
@@ -185,7 +188,7 @@ export function VideoStage({
       };
 
       const onCanPlay = () => {
-        if (!cancelled) setReadyFor(mediaKey);
+        if (!cancelled && vid.readyState >= 2) setHasFrameFor(mediaKey);
       };
       const onPlay = () => {
         if (pauseGraceTimer) {
@@ -220,12 +223,16 @@ export function VideoStage({
       };
       const onWaiting = () => emitState('buffering');
       const onPlaying = () => {
+        setHasFrameFor(mediaKey);
         setBlockedFor('');
         emitState('playing');
       };
       const onEnded = () => emitState('ended');
       const onError = () => {
-        if (!cancelled) onErrorRef.current('Official video unavailable on this connection — continuing audio-only');
+        if (!cancelled) {
+          setErrorFor(mediaKey);
+          onErrorRef.current('Official video unavailable on this connection — continuing audio-only');
+        }
       };
 
       vid.addEventListener('canplay', onCanPlay);
@@ -299,11 +306,29 @@ export function VideoStage({
     let cachedState: VideoPlaybackState = 'paused';
     let lastRawYtState = -1;
 
+    let rafFitId: number | null = null;
     const fit = () => {
       const r = stage.getBoundingClientRect();
       if (player?.setSize && r.width > 0 && r.height > 0) {
         player.setSize(Math.round(r.width), Math.round(r.height));
       }
+      try {
+        const iframe = player?.getIframe?.();
+        if (iframe) {
+          iframe.style.width = '100%';
+          iframe.style.height = '100%';
+        }
+      } catch {
+        // ignore cross-origin or disposed iframe
+      }
+    };
+
+    const scheduleFit = () => {
+      if (rafFitId !== null) cancelAnimationFrame(rafFitId);
+      rafFitId = requestAnimationFrame(() => {
+        rafFitId = null;
+        if (!cancelled) fit();
+      });
     };
 
     const emitYtState = (mapped: VideoPlaybackState) => {
@@ -320,10 +345,21 @@ export function VideoStage({
       try {
         await loadYouTubeIframeApi();
       } catch {
-        if (!cancelled) onErrorRef.current('Could not load YouTube player');
+        if (!cancelled) {
+          setErrorFor(mediaKey);
+          onErrorRef.current('Could not load YouTube player');
+        }
         return;
       }
       if (cancelled || !window.YT?.Player) return;
+
+      const boxRect = stage.getBoundingClientRect();
+      if (boxRect.width <= 0 || boxRect.height <= 0) {
+        creating = false;
+        return;
+      }
+      const initW = Math.max(1, Math.round(boxRect.width));
+      const initH = Math.max(1, Math.round(boxRect.height));
 
       const host = document.createElement('div');
       slot.replaceChildren(host);
@@ -331,8 +367,8 @@ export function VideoStage({
       const startSec = Math.max(0, Math.floor(getStartRef.current()));
       const instance = new window.YT.Player(host, {
         videoId,
-        width: '100%',
-        height: '100%',
+        width: initW,
+        height: initH,
         playerVars: {
           autoplay: isAudioPlayingRef.current ? 1 : 0,
           mute: 1,
@@ -356,9 +392,17 @@ export function VideoStage({
               }
               return;
             }
+            try {
+              const iframe = instance.getIframe?.();
+              if (iframe) {
+                iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+              }
+            } catch {
+              // ignore
+            }
             instance.mute?.();
             fit();
-            setReadyFor(mediaKey);
+            scheduleFit();
 
             const adapter: VideoAdapter = {
               play: () => {
@@ -404,7 +448,10 @@ export function VideoStage({
             if (typeof code === 'number') {
               lastRawYtState = code;
             }
-            if (code === 1 || code === 3) {
+            if (code === 1) {
+              setHasFrameFor(mediaKey);
+              setBlockedFor('');
+            } else if (code === 3) {
               setBlockedFor('');
             }
             if (code === 2) {
@@ -439,11 +486,22 @@ export function VideoStage({
           },
           onError: () => {
             if (cancelled) return;
+            setErrorFor(mediaKey);
             onErrorRef.current('YouTube embed restricted on this host — continuing audio-only');
           },
         },
       });
       player = instance;
+      try {
+        const iframe = instance.getIframe?.();
+        if (iframe) {
+          iframe.setAttribute('referrerpolicy', 'strict-origin-when-cross-origin');
+          iframe.style.width = '100%';
+          iframe.style.height = '100%';
+        }
+      } catch {
+        // ignore
+      }
     };
 
     const ro = new ResizeObserver(() => {
@@ -453,17 +511,22 @@ export function VideoStage({
         void create();
       } else {
         fit();
+        scheduleFit();
       }
     });
     ro.observe(stage);
 
-    const onViewportResize = () => fit();
+    const onViewportResize = () => {
+      fit();
+      scheduleFit();
+    };
     window.visualViewport?.addEventListener('resize', onViewportResize);
     window.addEventListener('orientationchange', onViewportResize);
 
     return () => {
       cancelled = true;
       ro.disconnect();
+      if (rafFitId !== null) cancelAnimationFrame(rafFitId);
       window.visualViewport?.removeEventListener('resize', onViewportResize);
       window.removeEventListener('orientationchange', onViewportResize);
       if (autoplayTimer) clearTimeout(autoplayTimer);
@@ -489,7 +552,7 @@ export function VideoStage({
       >
         <div ref={slotRef} className={styles.playerSlot} />
 
-        {!ready && posterUrl && (
+        {(!hasFrame || hasError) && posterUrl && (
           <img
             src={posterUrl}
             alt={posterAlt}
@@ -499,17 +562,19 @@ export function VideoStage({
           />
         )}
 
-        <button
-          type="button"
-          className={styles.tapSurface}
-          onClick={() => {
-            expectedPauseUntilRef.current = Date.now() + 800;
-            onTogglePlay();
-          }}
-          aria-label={isAudioPlaying ? 'Pause audio and video' : 'Play audio and video'}
-        />
+        {!hasError && (
+          <button
+            type="button"
+            className={styles.tapSurface}
+            onClick={() => {
+              expectedPauseUntilRef.current = Date.now() + 800;
+              onTogglePlay();
+            }}
+            aria-label={isAudioPlaying ? 'Pause audio and video' : 'Play audio and video'}
+          />
+        )}
 
-        {autoplayBlocked && (
+        {(autoplayBlocked || (!hasFrame && !isAudioPlaying && !hasError)) && (
           <button
             type="button"
             className={styles.autoplayOverlay}
@@ -524,6 +589,12 @@ export function VideoStage({
               <PlayIcon size={28} />
             </span>
           </button>
+        )}
+
+        {hasError && (
+          <div className={styles.errorOverlay} data-testid="video-embed-error">
+            <span>Video embed unavailable on this browser — audio continues</span>
+          </div>
         )}
 
         {theater && (

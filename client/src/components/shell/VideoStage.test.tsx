@@ -242,4 +242,69 @@ describe('VideoStage', () => {
     expect(onManualPlay).toHaveBeenCalledTimes(1);
     expect(container.querySelector('[data-testid="video-autoplay-overlay"]')).toBeNull();
   });
+
+  it('passes exact stage pixel width/height to YT.Player and renders error fallback on onError', async () => {
+    let passedOpts: Record<string, unknown> = {};
+    let ytEvents: Record<string, (ev?: { data?: number }) => void> = {};
+    stageWidth = 310;
+    stageHeight = 174;
+
+    window.YT = {
+      Player: class {
+        constructor(_host: HTMLElement | string, opts: Record<string, unknown>) {
+          passedOpts = opts;
+          ytEvents = (opts.events ?? {}) as Record<string, (ev?: { data?: number }) => void>;
+        }
+        mute() {}
+        playVideo() {}
+        pauseVideo() {}
+        seekTo() {}
+        setSize() {}
+        getCurrentTime() {
+          return 0;
+        }
+        getPlayerState() {
+          return -1;
+        }
+        destroy() {}
+      },
+    };
+
+    const onErrorNotice = vi.fn();
+    await act(async () => {
+      root.render(
+        <VideoStage
+          sourceType="youtube"
+          videoId="err123"
+          posterUrl="https://i.ytimg.com/vi/err123/hqdefault.jpg"
+          posterAlt="Poster"
+          theater={false}
+          isAudioPlaying={false}
+          getStartSeconds={() => 0}
+          onAdapterReady={() => {}}
+          onAdapterDetach={() => {}}
+          onTogglePlay={() => {}}
+          onSkip={() => {}}
+          onManualPlay={() => {}}
+          onExitTheater={() => {}}
+          onErrorNotice={onErrorNotice}
+        />,
+      );
+    });
+
+    await act(async () => {
+      roCallback?.();
+      await Promise.resolve();
+    });
+
+    expect(passedOpts.width).toBe(310);
+    expect(passedOpts.height).toBe(174);
+    expect(container.querySelector('img')).not.toBeNull();
+
+    await act(async () => {
+      ytEvents.onError?.();
+    });
+    expect(onErrorNotice).toHaveBeenCalledTimes(1);
+    expect(container.querySelector('[data-testid="video-embed-error"]')).not.toBeNull();
+  });
 });
