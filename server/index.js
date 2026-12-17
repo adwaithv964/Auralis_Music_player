@@ -1807,6 +1807,7 @@ app.delete("/api/excluded/:id", requireAuth, wrap(async (req, res) => {
 }));
 
 app.get("/api/health", wrap(async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
   res.json({ ok: true, sources: ["YouTube (full tracks)", "iTunes (catalog)", "Audius (English)"] });
 }));
 

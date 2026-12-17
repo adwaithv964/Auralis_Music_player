@@ -7,6 +7,7 @@ import {
   SESSION_OWNER_LS_KEY,
 } from '../persistence/identitySession';
 import { setApiToken } from '../services/api';
+import { connectivity } from '../services/connectivity';
 import { flushPlayEvents } from '../services/events';
 import { AuthContext, type AuthUser } from './authContextDef';
 
@@ -186,14 +187,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // If app started offline with a session hint, automatically refresh when connection returns
   useEffect(() => {
-    const onOnline = () => {
+    const tryRefresh = () => {
       if (currentUser || localStorage.getItem('auralis:hasSession') !== '1') return;
       void refreshToken().catch(() => {
         // stay offline-safe until next attempt
       });
     };
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
+    const unsubConn = connectivity.subscribe((ev) => {
+      if (ev.becameOnline) {
+        tryRefresh();
+      }
+    });
+    window.addEventListener('online', tryRefresh);
+    return () => {
+      unsubConn();
+      window.removeEventListener('online', tryRefresh);
+    };
   }, [currentUser, refreshToken]);
 
   // Cross-tab auth synchronization: if another tab signs out or switches account,

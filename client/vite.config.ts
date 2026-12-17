@@ -55,6 +55,21 @@ export default defineConfig({
         navigateFallbackDenylist: [/^\/api\//],
         runtimeCaching: [
           {
+            // All /api/* endpoints are strictly network-only
+            urlPattern: ({ url }) => url.pathname.startsWith('/api/'),
+            handler: 'NetworkOnly',
+          },
+          {
+            // Audio/media streams and Range requests must NEVER be cached by the SW
+            urlPattern: ({ request, url }) =>
+              request.destination === 'audio' ||
+              request.destination === 'video' ||
+              request.headers.has('range') ||
+              url.hostname.endsWith('saavncdn.com') ||
+              /\.(mp4|m4a|mp3|aac|webm|ogg)(\?|$)/i.test(url.pathname),
+            handler: 'NetworkOnly',
+          },
+          {
             // Album art only; NEVER cache audio hosts or Range requests
             urlPattern: ({ request }) => request.destination === 'image',
             handler: 'CacheFirst',

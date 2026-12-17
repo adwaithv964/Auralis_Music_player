@@ -93,9 +93,33 @@ export default function AdvancedSoundPage() {
       ctx.globalAlpha = 1;
     };
 
-    draw();
-    const timer = window.setInterval(draw, playbackStatus === 'playing' ? 75 : 350);
-    return () => window.clearInterval(timer);
+    let timer: number | null = null;
+    const stopTimer = () => {
+      if (timer !== null) {
+        window.clearInterval(timer);
+        timer = null;
+      }
+    };
+    const startTimer = () => {
+      stopTimer();
+      if (document.visibilityState === 'hidden') return;
+      draw();
+      timer = window.setInterval(draw, playbackStatus === 'playing' ? 75 : 350);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        stopTimer();
+      } else {
+        startTimer();
+      }
+    };
+
+    startTimer();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stopTimer();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [playbackStatus]);
 
   const handleSaveCustomEq = () => {

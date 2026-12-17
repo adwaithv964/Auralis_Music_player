@@ -57,6 +57,7 @@ function ScrubberClock() {
 export function PlayerBar() {
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
+  const reconnecting = usePlayerStore((s) => s.reconnecting);
   const shuffle = useQueueStore((s) => s.shuffle);
   const repeat = useQueueStore((s) => s.repeat);
   const toggleShuffle = useQueueStore((s) => s.toggleShuffle);
@@ -111,8 +112,20 @@ export function PlayerBar() {
               >
                 {cleanTrackTitle(currentTrack.title)}
               </button>
-              <span className={styles.artist}>{currentTrack.artist}</span>
+              <span className={styles.artist}>
+                {reconnecting ? 'Reconnecting…' : status === 'error' ? 'Playback error' : currentTrack.artist}
+              </span>
             </div>
+            {status === 'error' && (
+              <button
+                type="button"
+                className={styles.pillBtn}
+                onClick={() => void auralisEngine.retryCurrentTrack()}
+                aria-label="Retry track"
+              >
+                Retry
+              </button>
+            )}
             <button
               type="button"
               className={`${styles.iconBtn}${isFav ? ` ${styles.iconActive}` : ''}`}

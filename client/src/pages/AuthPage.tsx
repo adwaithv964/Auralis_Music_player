@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/useAuth';
+import { useConnectivity } from '../services/useConnectivity';
 import styles from './AuthPage.module.css';
 
 export function AuthPage() {
@@ -10,21 +11,9 @@ export function AuthPage() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [isOffline, setIsOffline] = useState(
-    () => typeof navigator !== 'undefined' && !navigator.onLine,
-  );
+  const conn = useConnectivity();
+  const isOffline = conn.probeFailed;
   const [dbMode, setDbMode] = useState<'primary' | 'local-fallback' | 'disconnected' | null>(null);
-
-  useEffect(() => {
-    const onOffline = () => setIsOffline(true);
-    const onOnline = () => setIsOffline(false);
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
-    return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
-    };
-  }, []);
 
   useEffect(() => {
     if (isOffline) return;

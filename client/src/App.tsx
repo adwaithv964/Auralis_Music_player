@@ -6,6 +6,7 @@ import { AuthPage } from './pages/AuthPage';
 import { migrateLegacyClientState } from './persistence/migrate';
 import { initAppUpdate } from './pwa/pwaUpdate';
 import { setApiToken } from './services/api';
+import { connectivity } from './services/connectivity';
 import { usePlayerStore, useSettingsStore } from './stores';
 
 // Lazy-load AppShell & EngineTestPage so initial unauthenticated chunk stays tiny
@@ -87,6 +88,7 @@ export default function App() {
       });
     }
 
+    const disposeConnectivity = connectivity.start();
     const disposeUpdate = initAppUpdate({
       saveState: async () => {
         await usePlayerStore.getState().persistNow();
@@ -97,7 +99,10 @@ export default function App() {
       },
     });
 
-    return disposeUpdate;
+    return () => {
+      disposeUpdate();
+      disposeConnectivity();
+    };
   }, [isEngineTest]);
 
   return (

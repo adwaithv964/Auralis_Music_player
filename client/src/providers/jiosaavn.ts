@@ -353,19 +353,24 @@ export class JioSaavnProvider implements MusicProvider {
       artist: hint.artist ?? '',
       album: hint.album ?? '',
     });
-    const res = await fetch(`/api/saavn/stream?${params.toString()}`, { signal });
-    if (!res.ok) {
-      throw new Error(`Stream resolve failed: ${res.status}`);
-    }
-    const raw: unknown = await res.json();
-    const parsed = StreamResolveResponseSchema.parse(raw);
+    const { signal: reqSignal, cleanup } = withTimeoutSignal(signal, 12000);
+    try {
+      const res = await fetch(`/api/saavn/stream?${params.toString()}`, { signal: reqSignal });
+      if (!res.ok) {
+        throw new Error(`Stream resolve failed: ${res.status}`);
+      }
+      const raw: unknown = await res.json();
+      const parsed = StreamResolveResponseSchema.parse(raw);
 
-    return {
-      url: parsed.via === 'saavn' ? rewriteSaavnBitrate(parsed.streamUrl, quality) : parsed.streamUrl,
-      quality,
-      contentType: parsed.contentType,
-      via: parsed.via,
-    };
+      return {
+        url: parsed.via === 'saavn' ? rewriteSaavnBitrate(parsed.streamUrl, quality) : parsed.streamUrl,
+        quality,
+        contentType: parsed.contentType,
+        via: parsed.via,
+      };
+    } finally {
+      cleanup();
+    }
   }
 
   async album(id: string, signal?: AbortSignal): Promise<AlbumDetails | null> {

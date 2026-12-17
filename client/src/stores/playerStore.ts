@@ -39,6 +39,7 @@ export interface PlayerState {
   activeOwnerId: string | null;
   currentTrack: Track | null;
   status: PlaybackStatus;
+  reconnecting: boolean;
   activeDeck: DeckId;
   quality: StreamQuality;
   stallCount: number;
@@ -47,6 +48,7 @@ export interface PlayerState {
   setActiveOwnerId: (ownerId: string | null) => void;
   setTrack: (track: Track | null) => void;
   setStatus: (status: PlaybackStatus, errorMessage?: string | null) => void;
+  setReconnecting: (reconnecting: boolean) => void;
   setActiveDeck: (deck: DeckId) => void;
   setQuality: (quality: StreamQuality) => void;
   incrementStall: () => void;
@@ -61,6 +63,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
   activeOwnerId: 'anon',
   currentTrack: null,
   status: 'idle',
+  reconnecting: false,
   activeDeck: 'A',
   quality: '320',
   stallCount: 0,
@@ -71,21 +74,27 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
 
   setTrack: (track) => {
     if (!get().activeOwnerId && track !== null) return;
-    set({ currentTrack: track, errorMessage: null });
+    set({ currentTrack: track, errorMessage: null, reconnecting: false });
   },
 
   setStatus: (status, errorMessage = null) => {
     const st = get();
     if (!st.activeOwnerId) {
-      set({ status: 'idle', errorMessage: null });
+      set({ status: 'idle', errorMessage: null, reconnecting: false });
       return;
     }
     if (status === 'paused' && !st.currentTrack) {
-      set({ status: 'idle', errorMessage: null });
+      set({ status: 'idle', errorMessage: null, reconnecting: false });
       return;
     }
-    set({ status, errorMessage });
+    set({
+      status,
+      errorMessage,
+      ...(status === 'playing' || status === 'idle' ? { reconnecting: false } : {}),
+    });
   },
+
+  setReconnecting: (reconnecting) => set({ reconnecting }),
 
   setActiveDeck: (activeDeck) => set({ activeDeck }),
 
@@ -102,6 +111,7 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       activeOwnerId: nextOwnerId,
       currentTrack: null,
       status: 'idle',
+      reconnecting: false,
       activeDeck: 'A',
       quality: '320',
       stallCount: 0,
