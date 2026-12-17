@@ -12,6 +12,8 @@ import { migrateLegacyClientState } from '../../persistence/migrate';
 import { toOwnerKey } from '../../persistence/identitySession';
 import { initListenTracker } from '../../recs/listenTracker';
 import { api, getApiSessionEpoch } from '../../services/api';
+import { connectivity } from '../../services/connectivity';
+import { useConnectivity } from '../../services/useConnectivity';
 import { useLibraryStore, usePlaybackClockStore, usePlayerStore, useSettingsStore, useUiStore } from '../../stores';
 import { DEFAULT_ALBUM_PALETTE, extractAlbumPalette } from '../../utils/artwork';
 import { SoundSheet } from '../sound/SoundSheet';
@@ -51,31 +53,26 @@ export function AppShell() {
   const currentTrackArtwork = usePlayerStore((s) => s.currentTrack?.artworkUrl);
   const hydrateFromBootstrap = useLibraryStore((s) => s.hydrateFromBootstrap);
   const setPlaylists = useLibraryStore((s) => s.setPlaylists);
-  const [isOffline, setIsOffline] = useState(
-    () => typeof navigator !== 'undefined' && !navigator.onLine,
-  );
+  const conn = useConnectivity();
+  const isOfflineBannerVisible = conn.probeFailed;
 
-  // Offline / online detection + visibility persistence
+  // Connectivity notifications + visibility persistence
   useEffect(() => {
-    const onOffline = () => {
-      setIsOffline(true);
-      showToast('Offline — cached shell active; streaming resumes when online');
-    };
-    const onOnline = () => {
-      setIsOffline(false);
-      showToast('Back online');
-    };
+    const unsubConn = connectivity.subscribe((ev) => {
+      if (ev.becameOffline) {
+        showToast('Offline — cached shell active; streaming resumes when online');
+      } else if (ev.becameOnline) {
+        showToast('Back online');
+      }
+    });
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') {
         void usePlayerStore.getState().persistNow();
       }
     };
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('online', onOnline);
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('online', onOnline);
+      unsubConn();
       document.removeEventListener('visibilitychange', onVisibility);
     };
   }, [showToast]);
@@ -197,13 +194,35 @@ export function AppShell() {
     }
 
     let cancelled = false;
-    void extractAlbumPalette(currentTrackArtwork).then((palette) => {
+    let idleId: number | null = null;
+    let fallbackTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const run = () => {
       if (cancelled) return;
-      root.style.setProperty('--now-tint', palette.surfaceTint || DEFAULT_ALBUM_PALETTE.surfaceTint);
-      root.style.setProperty('--accent', palette.accent || DEFAULT_ALBUM_PALETTE.accent);
-    });
+      void extractAlbumPalette(currentTrackArtwork).then((palette) => {
+        if (cancelled) return;
+        root.style.setProperty('--now-tint', palette.surfaceTint || DEFAULT_ALBUM_PALETTE.surfaceTint);
+        root.style.setProperty('--accent', palette.accent || DEFAULT_ALBUM_PALETTE.accent);
+      });
+    };
+
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+
+    if (typeof ric === 'function') {
+      idleId = ric(run, { timeout: 1000 });
+    } else {
+      fallbackTimer = setTimeout(run, 32);
+    }
+
     return () => {
       cancelled = true;
+      if (idleId !== null && typeof cic === 'function') {
+        cic(idleId);
+      }
+      if (fallbackTimer !== null) {
+        clearTimeout(fallbackTimer);
+      }
     };
   }, [currentTrackArtwork, accentMode, resolvedTheme]);
 
@@ -307,7 +326,7 @@ export function AppShell() {
         <Sidebar />
         <main id="main-content" className={styles.main} tabIndex={-1}>
           <TopBar />
-          {isOffline && (
+          {isOfflineBannerVisible && (
             <div
               role="status"
               data-testid="offline-banner"
@@ -321,7 +340,9 @@ export function AppShell() {
                 fontSize: 13,
               }}
             >
-              Offline mode — cached shell and saved library metadata available. Reconnect to stream audio.
+              {conn.status === 'unstable'
+                ? 'Unstable connection — checking network status…'
+                : 'Offline mode — cached shell and saved library metadata available. Reconnect to stream audio.'}
             </div>
           )}
           {renderPage()}

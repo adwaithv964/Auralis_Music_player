@@ -59,10 +59,32 @@ export function SoundSheet() {
         nodeCount: g.nodeCount,
       });
     };
-    read();
-    if (playbackStatus !== 'playing') return;
-    const id = window.setInterval(read, 250);
-    return () => window.clearInterval(id);
+    let id: number | null = null;
+    const stop = () => {
+      if (id !== null) {
+        window.clearInterval(id);
+        id = null;
+      }
+    };
+    const start = () => {
+      stop();
+      if (document.visibilityState === 'hidden') return;
+      read();
+      if (playbackStatus === 'playing') {
+        id = window.setInterval(read, 250);
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') stop();
+      else start();
+    };
+
+    start();
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      stop();
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
   }, [open, playbackStatus]);
 
   if (!hasOpened) return null;

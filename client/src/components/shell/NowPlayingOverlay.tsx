@@ -71,6 +71,7 @@ export function NowPlayingOverlay() {
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const status = usePlayerStore((s) => s.status);
+  const reconnecting = usePlayerStore((s) => s.reconnecting);
   const quality = usePlayerStore((s) => s.quality);
   const shuffle = useQueueStore((s) => s.shuffle);
   const repeat = useQueueStore((s) => s.repeat);
@@ -508,9 +509,22 @@ export function NowPlayingOverlay() {
               <div style={{ minWidth: 0 }}>
                 <h2 className={styles.title}>{cleanTrackTitle(currentTrack.title)}</h2>
                 <p className={styles.artist}>
-                  {currentTrack.artist}
-                  {currentTrack.album ? ` · ${currentTrack.album}` : ''}
+                  {reconnecting
+                    ? 'Reconnecting…'
+                    : status === 'error'
+                      ? 'Stream interrupted — tap Retry'
+                      : `${currentTrack.artist}${currentTrack.album ? ` · ${currentTrack.album}` : ''}`}
                 </p>
+                {status === 'error' && (
+                  <button
+                    type="button"
+                    className={styles.pillBtn}
+                    style={{ marginTop: 6 }}
+                    onClick={() => void auralisEngine.retryCurrentTrack()}
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
               <div className={styles.metaActions}>
                 <button

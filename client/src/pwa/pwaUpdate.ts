@@ -1,4 +1,5 @@
 import { registerSW } from 'virtual:pwa-register';
+import { connectivity } from '../services/connectivity';
 
 export interface AppUpdateOptions {
   /** Called when a new service worker is waiting. Show toast and invoke reload() on click. */
@@ -15,7 +16,7 @@ export function initAppUpdate({ onNeedRefresh, saveState }: AppUpdateOptions): (
   let disposed = false;
 
   const check = () => {
-    if (disposed || !registration || !navigator.onLine) return;
+    if (disposed || !registration || !navigator.onLine || connectivity.isOffline()) return;
     registration.update().catch(() => {
       // Ignore transient network errors during background update check
     });

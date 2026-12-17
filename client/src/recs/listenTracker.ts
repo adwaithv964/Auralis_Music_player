@@ -294,16 +294,31 @@ export function initListenTracker(): void {
     }
   });
 
-  sessionTimer = setInterval(stepSessionAccumulation, 1000);
-  if (typeof (sessionTimer as unknown as { unref?: () => void }).unref === 'function') {
-    (sessionTimer as unknown as { unref: () => void }).unref();
-  }
+  const startSessionTimer = () => {
+    if (sessionTimer) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    sessionTimer = setInterval(stepSessionAccumulation, 1000);
+    if (typeof (sessionTimer as unknown as { unref?: () => void }).unref === 'function') {
+      (sessionTimer as unknown as { unref: () => void }).unref();
+    }
+  };
+  const stopSessionTimer = () => {
+    if (sessionTimer) {
+      clearInterval(sessionTimer);
+      sessionTimer = null;
+    }
+  };
+
+  startSessionTimer();
 
   document.addEventListener('visibilitychange', () => {
     stepSessionAccumulation();
     if (document.visibilityState === 'hidden') {
+      stopSessionTimer();
       const uid = resolveRecUserId();
       void persistBucketNow(uid);
+    } else {
+      startSessionTimer();
     }
   });
 

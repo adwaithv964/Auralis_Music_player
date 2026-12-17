@@ -1,5 +1,6 @@
 import { musicProvider } from '../providers/jiosaavn';
 import type { StreamQuality, Track } from '../providers/schemas';
+import { connectivity } from '../services/connectivity';
 import { trackPlayEvent } from '../services/events';
 import { useLibraryStore } from '../stores/libraryStore';
 import {
@@ -9,14 +10,41 @@ import {
 } from '../stores/playerStore';
 import { useQueueStore } from '../stores/queueStore';
 import { useSettingsStore } from '../stores/settingsStore';
+import { artLarge, artThumb } from '../utils/artwork';
 import { AudioGraph } from './AudioGraph';
 import { getPresetById } from './presets';
+import { StreamRecoveryController, type StreamFailureReason } from './StreamRecoveryController';
 import { TrackIntelligenceClient } from './TrackIntelligenceClient';
 
 const QUALITY_LADDER: readonly StreamQuality[] = ['320', '160', '96', '48'];
-const RETRY_BACKOFF_MS = [500, 1000, 2000] as const;
 const PRELOAD_BUFFER_THRESHOLD_SEC = 10;
+const PRELOAD_PROGRESS_THRESHOLD = 0.5;
 const GAPLESS_CROSSFADE_SEC = 0.15;
+const CTX_RESUME_MAX_TRIES = 3;
+const CTX_RESUME_INTERVAL_MS = 200;
+const MEDIA_POSITION_THROTTLE_MS = 1000;
+
+function isDocumentHidden(): boolean {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden';
+}
+
+export function buildMediaSessionArtwork(artworkUrl?: string | null): MediaImage[] {
+  if (!artworkUrl) return [];
+  const thumb = artThumb(artworkUrl) || artworkUrl;
+  const large = artLarge(artworkUrl) || artworkUrl;
+  const sizeUrl = (base: string, size: number) =>
+    base.includes('mzstatic.com')
+      ? base.replace(/\d+x\d+bb/g, `${size}x${size}bb`)
+      : size <= 192
+        ? thumb
+        : large;
+  return [
+    { src: sizeUrl(thumb, 96), sizes: '96x96' },
+    { src: sizeUrl(thumb, 192), sizes: '192x192' },
+    { src: sizeUrl(large, 256), sizes: '256x256' },
+    { src: sizeUrl(large, 512), sizes: '512x512' },
+  ];
+}
 
 export interface NetworkInformationLike {
   saveData?: boolean;
@@ -98,12 +126,22 @@ export class AuralisAudioEngine {
   private settingsUnsub: (() => void) | null = null;
   private persistTimer: ReturnType<typeof setInterval> | null = null;
   private crossfadeRaf: number | null = null;
+  private crossfadeFinish: (() => void) | null = null;
   private isCrossfading = false;
   private preloadingTrackId: string | null = null;
-  private retryCount = 0;
-  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  private pauseFadeTimer: ReturnType<typeof setTimeout> | null = null;
+  private ctxResumeTimer: ReturnType<typeof setTimeout> | null = null;
+  private ctxResumeInFlight = false;
+  private dspBypassedForStability = false;
+  private userIntent: 'idle' | 'playing' | 'paused' = 'idle';
+  private interruptedBySystem = false;
+  private isProgrammaticPause = false;
+  private isChangingSrc = false;
+  private immediateRecoveryInFlight = false;
+  private expiredUrlReResolvedTrackId: string | null = null;
   private lastClockPushMs = 0;
+  private lastMediaPosPushMs = 0;
   private resolvingSeq = 0;
   private lastResolvingToken = 0;
   private toastListener: ((message: string) => void) | null = null;
@@ -112,6 +150,7 @@ export class AuralisAudioEngine {
   private sent30s = false;
   private sentComplete = false;
   private syncListeners = new Set<(ev: AudioSyncEvent) => void>();
+  private readonly recovery: StreamRecoveryController;
 
   constructor() {
     const makeDeck = (id: DeckId): DeckSlot => {
@@ -135,13 +174,39 @@ export class AuralisAudioEngine {
     };
 
     this.intelligence = new TrackIntelligenceClient(() => {
-      if (this.graph && useSettingsStore.getState().dsp.adaptiveIntelligenceEnabled) {
+      if (this.graph && !this.dspBypassedForStability && useSettingsStore.getState().dsp.adaptiveIntelligenceEnabled) {
         this.graph.applyDspParameters(
           useSettingsStore.getState().dsp,
           this.intelligence.offsets,
           1.5, // >= 1.5s smoothing time constant
         );
       }
+    });
+
+    this.recovery = new StreamRecoveryController({
+      isOffline: () => connectivity.isOffline(),
+      onStateChange: (state) => {
+        usePlayerStore.getState().setReconnecting(state.reconnecting);
+      },
+      onAttemptRecover: async (ctx) => {
+        await this.performStreamRecoveryAttempt(ctx.trackId, ctx.stepDown, ctx.resumePositionSec, ctx.shouldResume, ctx.signal, ctx.token);
+      },
+      onBudgetExhausted: (trackId) => {
+        const track = usePlayerStore.getState().currentTrack;
+        if (!track || track.id !== trackId) return;
+        this.emitToast(`Skipped "${track.title}" — stream unavailable`);
+        void this.next({ autoAdvance: true });
+      },
+      onLoadTimeout: (trackId, token) => {
+        if (token !== this.recovery.getToken()) return;
+        const track = usePlayerStore.getState().currentTrack;
+        if (!track || track.id !== trackId) return;
+        this.userIntent = 'paused';
+        this.pauseSlotProgrammatically(this.activeDeck.el);
+        this.setMediaPlaybackState('paused');
+        usePlayerStore.getState().setStatus('error', 'Stream loading timed out — tap Retry');
+        this.emitToast(`"${track.title}" took too long to load`);
+      },
     });
 
     this.bindDeckEvents(this.decks.A);
@@ -200,6 +265,97 @@ export class AuralisAudioEngine {
     return this.decks[this.activeDeckId === 'A' ? 'B' : 'A'];
   }
 
+  isDspBypassedForStability(): boolean {
+    return this.dspBypassedForStability;
+  }
+
+  private enableStabilityBypass(): void {
+    if (!this.ctx || !this.graph || this.dspBypassedForStability) return;
+    this.dspBypassedForStability = true;
+    for (const id of ['A', 'B'] as const) {
+      const slot = this.decks[id];
+      if (!slot.source) continue;
+      try {
+        slot.source.disconnect();
+      } catch {
+        // ignore if already disconnected
+      }
+      try {
+        slot.source.connect(this.ctx.destination);
+      } catch {
+        // ignore destination connect failure
+      }
+    }
+  }
+
+  private restoreDspAfterStabilityBypass(): void {
+    if (!this.ctx || !this.graph || !this.dspBypassedForStability) return;
+    this.dspBypassedForStability = false;
+    this.graph.setMicroFade(0.001, 0.005);
+    for (const id of ['A', 'B'] as const) {
+      const slot = this.decks[id];
+      if (!slot.source) continue;
+      try {
+        slot.source.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        slot.source.connect(id === 'A' ? this.graph.deckAGain : this.graph.deckBGain);
+      } catch {
+        // ignore
+      }
+    }
+    this.graph.setDeckMix(this.activeDeckId === 'A' ? 1 : 0, this.activeDeckId === 'B' ? 1 : 0, 0.02);
+    this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
+    this.graph.setMicroFade(1, 0.02);
+  }
+
+  private async resumeContextWithRetry(): Promise<void> {
+    if (!this.ctx || this.ctx.state === 'running' || this.ctxResumeInFlight) return;
+    if (this.userIntent !== 'playing' || this.interruptedBySystem) return;
+
+    this.ctxResumeInFlight = true;
+    try {
+      for (let attempt = 0; attempt < CTX_RESUME_MAX_TRIES; attempt++) {
+        if (!this.ctx || (this.ctx.state as string) === 'closed') return;
+        if (this.userIntent !== 'playing' || this.interruptedBySystem) return;
+        if ((this.ctx.state as string) === 'running') {
+          this.restoreDspAfterStabilityBypass();
+          return;
+        }
+        try {
+          await this.ctx.resume();
+        } catch {
+          // retry up to budget
+        }
+        if ((this.ctx?.state as string) === 'running') {
+          this.restoreDspAfterStabilityBypass();
+          return;
+        }
+        if (attempt < CTX_RESUME_MAX_TRIES - 1) {
+          await new Promise<void>((resolve) => {
+            this.ctxResumeTimer = setTimeout(() => {
+              this.ctxResumeTimer = null;
+              resolve();
+            }, CTX_RESUME_INTERVAL_MS);
+          });
+        }
+      }
+
+      if (
+        this.ctx &&
+        (this.ctx.state as string) !== 'running' &&
+        this.userIntent === 'playing' &&
+        !this.interruptedBySystem
+      ) {
+        this.enableStabilityBypass();
+      }
+    } finally {
+      this.ctxResumeInFlight = false;
+    }
+  }
+
   /**
    * Creates the single AudioContext + permanent <=30-node AudioGraph on first user gesture.
    * Wraps deck A and deck B in permanent MediaElementAudioSourceNodes exactly once.
@@ -212,6 +368,16 @@ export class AuralisAudioEngine {
       if (!AudioCtx) return;
 
       this.ctx = new AudioCtx({ latencyHint: 'playback' });
+      this.ctx.onstatechange = () => {
+        if (!this.ctx) return;
+        const st = this.ctx.state as string;
+        if (st === 'running') {
+          this.restoreDspAfterStabilityBypass();
+        } else if ((st === 'suspended' || st === 'interrupted') && this.userIntent === 'playing' && !this.interruptedBySystem) {
+          void this.resumeContextWithRetry();
+        }
+      };
+
       const workletReady = await AudioGraph.loadLimiterWorklet(this.ctx);
       this.graph = new AudioGraph(this.ctx, workletReady);
 
@@ -235,7 +401,9 @@ export class AuralisAudioEngine {
         this.settingsUnsub = useSettingsStore.subscribe((state) => {
           if (state.dsp !== prevDsp) {
             prevDsp = state.dsp;
-            this.graph?.applyDspParameters(state.dsp, this.intelligence.offsets);
+            if (!this.dspBypassedForStability) {
+              this.graph?.applyDspParameters(state.dsp, this.intelligence.offsets);
+            }
           }
           if (state.volume !== prevVol || state.muted !== prevMuted) {
             prevVol = state.volume;
@@ -249,13 +417,16 @@ export class AuralisAudioEngine {
         ctx: this.ctx,
         graph: this.graph,
         isPlaying: usePlayerStore.getState().status === 'playing',
-        enabled: useSettingsStore.getState().dsp.adaptiveIntelligenceEnabled,
+        enabled: !this.dspBypassedForStability && useSettingsStore.getState().dsp.adaptiveIntelligenceEnabled,
         intensity: useSettingsStore.getState().dsp.adaptiveIntensity,
       }));
 
       this.initialized = true;
     } else if (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted') {
       await this.ctx.resume().catch(() => {});
+      if ((this.ctx.state as string) === 'running') {
+        this.restoreDspAfterStabilityBypass();
+      }
     }
   }
 
@@ -265,19 +436,61 @@ export class AuralisAudioEngine {
     this.decks.B.el.volume = v;
   }
 
+  private syncMediaSessionPosition(force = false): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    const audio = this.activeDeck.el;
+    const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+    if (dur <= 0) return;
+    const now = performance.now();
+    if (!force && now - this.lastMediaPosPushMs < MEDIA_POSITION_THROTTLE_MS) return;
+    this.lastMediaPosPushMs = now;
+    try {
+      navigator.mediaSession.setPositionState({
+        duration: dur,
+        playbackRate: audio.playbackRate || 1,
+        position: Math.min(dur, Math.max(0, audio.currentTime || 0)),
+      });
+    } catch {
+      // ignore out-of-range
+    }
+  }
+
   private bindLifecycleHandlers(): void {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
     const resumeIfNeeded = () => {
-      if (this.ctx && (this.ctx.state === 'suspended' || (this.ctx.state as string) === 'interrupted')) {
-        void this.ctx.resume().catch(() => {});
+      if (this.userIntent !== 'playing' || this.interruptedBySystem) return;
+      if (this.ctx && this.ctx.state !== 'running') {
+        void this.resumeContextWithRetry();
       }
     };
 
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        resumeIfNeeded();
+    const syncVisibleState = () => {
+      const audio = this.activeDeck.el;
+      const cur = audio.currentTime || 0;
+      const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
+      if (usePlayerStore.getState().currentTrack) {
+        usePlaybackClockStore.getState().setClock(cur, dur, getBufferedAhead(audio));
+        this.syncMediaSessionPosition(true);
       }
+      resumeIfNeeded();
+    };
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        // Never leave a requestAnimationFrame crossfade dangling in background
+        this.crossfadeFinish?.();
+      } else {
+        syncVisibleState();
+      }
+    };
+
+    const onFocus = () => {
+      syncVisibleState();
+    };
+
+    const onPageShow = () => {
+      syncVisibleState();
     };
 
     const onPageHide = () => {
@@ -285,10 +498,19 @@ export class AuralisAudioEngine {
     };
 
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('pageshow', onPageShow);
     window.addEventListener('pointerdown', resumeIfNeeded, { passive: true });
     window.addEventListener('pagehide', onPageHide);
 
+    const unsubConnectivity = connectivity.subscribe((ev) => {
+      if (ev.becameOnline) {
+        this.recovery.onConnectivityRestored();
+      }
+    });
+
     this.persistTimer = setInterval(() => {
+      if (isDocumentHidden()) return;
       if (usePlayerStore.getState().status === 'playing') {
         void usePlayerStore.getState().persistNow();
       }
@@ -315,7 +537,7 @@ export class AuralisAudioEngine {
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     const onDeviceChange = () => {
       resumeIfNeeded();
-      if (this.graph) {
+      if (this.graph && !this.dspBypassedForStability) {
         this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
       }
     };
@@ -325,8 +547,11 @@ export class AuralisAudioEngine {
 
     this.boundLifecycleCleanup = () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('pageshow', onPageShow);
       window.removeEventListener('pointerdown', resumeIfNeeded);
       window.removeEventListener('pagehide', onPageHide);
+      unsubConnectivity();
       navConn?.removeEventListener?.('change', onConnChange);
       mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
       if (this.persistTimer) {
@@ -373,10 +598,58 @@ export class AuralisAudioEngine {
         title: track.title,
         artist: track.artist,
         album: track.album || 'Auralis',
-        artwork: track.artworkUrl
-          ? [{ src: track.artworkUrl, sizes: '512x512', type: 'image/jpeg' }]
-          : [],
+        artwork: buildMediaSessionArtwork(track.artworkUrl),
       });
+    }
+  }
+
+  private setMediaPlaybackState(state: MediaSessionPlaybackState): void {
+    if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+    try {
+      navigator.mediaSession.playbackState = state;
+    } catch {
+      // ignore unsupported
+    }
+  }
+
+  private setDeckSrcSafe(slot: DeckSlot, url: string): void {
+    this.isChangingSrc = true;
+    try {
+      slot.el.src = url;
+      slot.el.load();
+    } finally {
+      this.isChangingSrc = false;
+    }
+  }
+
+  private clearDeckSrcSafe(slot: DeckSlot): void {
+    this.isChangingSrc = true;
+    try {
+      slot.el.removeAttribute('src');
+      slot.el.load();
+      try {
+        slot.el.currentTime = 0;
+      } catch {
+        // ignore if media element has no active resource
+      }
+    } finally {
+      this.isChangingSrc = false;
+    }
+  }
+
+  private pauseSlotProgrammatically(el: HTMLAudioElement): void {
+    this.isProgrammaticPause = true;
+    try {
+      el.pause();
+    } finally {
+      this.isProgrammaticPause = false;
+    }
+  }
+
+  private cancelPendingPauseFade(): void {
+    if (this.pauseFadeTimer) {
+      clearTimeout(this.pauseFadeTimer);
+      this.pauseFadeTimer = null;
     }
   }
 
@@ -390,10 +663,13 @@ export class AuralisAudioEngine {
       const dur = Number.isFinite(audio.duration) ? audio.duration : 0;
       const bufferedAhead = getBufferedAhead(audio);
 
-      // Update isolated clock store at <= 4 Hz (or on significant change)
+      // Update isolated clock store at <= 4 Hz ONLY while visible (avoid background churn)
       if (now - this.lastClockPushMs >= 240) {
         this.lastClockPushMs = now;
-        usePlaybackClockStore.getState().setClock(cur, dur, bufferedAhead);
+        if (!isDocumentHidden()) {
+          usePlaybackClockStore.getState().setClock(cur, dur, bufferedAhead);
+          this.syncMediaSessionPosition(false);
+        }
         if (this.eventTrack && this.eventTrack.id === usePlayerStore.getState().currentTrack?.id) {
           if (!this.sent30s && cur >= 30) {
             this.sent30s = true;
@@ -411,26 +687,23 @@ export class AuralisAudioEngine {
           this.emitToast('Sleep timer paused playback');
           return;
         }
-        if (typeof navigator !== 'undefined' && 'mediaSession' in navigator && dur > 0) {
-          try {
-            navigator.mediaSession.setPositionState({
-              duration: dur,
-              playbackRate: audio.playbackRate || 1,
-              position: Math.min(dur, cur),
-            });
-          } catch {
-            // ignore out-of-range
-          }
-        }
       }
 
-      // Preload next track ONLY after >= 10s buffered ahead, max 1 track ahead
-      if (bufferedAhead >= PRELOAD_BUFFER_THRESHOLD_SEC && !this.standbyDeck.preloaded) {
+      // Prefetch next track ONLY after passing ~50% progress (and >= 10s buffered ahead, or remainder for short tracks), max 1 track ahead
+      const requiredBuffer = Math.min(PRELOAD_BUFFER_THRESHOLD_SEC, Math.max(0, dur - cur - 0.5));
+      if (
+        dur > 0 &&
+        cur / dur >= PRELOAD_PROGRESS_THRESHOLD &&
+        bufferedAhead >= requiredBuffer &&
+        !this.standbyDeck.preloaded &&
+        !connectivity.isOffline()
+      ) {
         void this.preloadNextTrack();
       }
 
-      // Crossfade or 150ms gapless transition trigger
-      if (dur > 0 && !this.isCrossfading && !audio.paused) {
+      // Crossfade or 150ms gapless transition trigger ONLY while document is visible;
+      // in background/lock-screen, rely strictly on the audio 'ended' event (rAF is throttled).
+      if (dur > 0 && !this.isCrossfading && !audio.paused && !isDocumentHidden()) {
         const { crossfadeSec, gapless } = useSettingsStore.getState();
         const fadeWindow = crossfadeSec > 0 ? Math.min(12, crossfadeSec) : gapless ? GAPLESS_CROSSFADE_SEC : 0;
         if (fadeWindow > 0 && dur - cur <= fadeWindow && dur > fadeWindow + 0.5) {
@@ -439,18 +712,40 @@ export class AuralisAudioEngine {
       }
     });
 
+    audio.addEventListener('play', () => {
+      if (slot.id !== this.activeDeckId) return;
+      // Audio focus returned (e.g., OS resumed playback after a phone call)
+      if (this.interruptedBySystem) {
+        this.interruptedBySystem = false;
+        this.userIntent = 'playing';
+        if (this.ctx && this.ctx.state !== 'running') {
+          void this.resumeContextWithRetry();
+        }
+      }
+    });
+
     audio.addEventListener('playing', () => {
       if (slot.id !== this.activeDeckId) return;
       slot.hasStartedPlaying = true;
       slot.isSeeking = false;
+      this.interruptedBySystem = false;
+      this.userIntent = 'playing';
       if (this.stallTimer) {
         clearTimeout(this.stallTimer);
         this.stallTimer = null;
       }
-      this.retryCount = 0;
+      if (slot.trackId) {
+        this.recovery.notifyPlaybackSuccess(slot.trackId);
+      } else {
+        this.recovery.clearLoadTimeout();
+      }
+      if (this.ctx && this.ctx.state !== 'running') {
+        void this.resumeContextWithRetry();
+      }
       usePlayerStore.getState().setStatus('playing');
-      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'playing';
+      this.setMediaPlaybackState('playing');
+      if (!isDocumentHidden()) {
+        this.syncMediaSessionPosition(true);
       }
       this.emitVideoSync({ type: 'playing' });
       this.emitVideoSync({ type: 'play' });
@@ -458,6 +753,7 @@ export class AuralisAudioEngine {
 
     audio.addEventListener('canplay', () => {
       if (slot.id !== this.activeDeckId) return;
+      this.recovery.clearLoadTimeout();
       if (this.stallTimer) {
         clearTimeout(this.stallTimer);
         this.stallTimer = null;
@@ -471,27 +767,36 @@ export class AuralisAudioEngine {
         this.stallTimer = null;
       }
       if (slot.id === this.activeDeckId) {
+        if (!isDocumentHidden()) {
+          this.syncMediaSessionPosition(true);
+        }
         this.emitVideoSync({ type: 'seeked' });
       }
     });
 
     audio.addEventListener('pause', () => {
       if (slot.id !== this.activeDeckId || this.isCrossfading) return;
-      if (usePlayerStore.getState().status === 'playing') {
+      // Distinguish system interruption (calls, other apps) from explicit user pause
+      if (!this.isProgrammaticPause && this.userIntent === 'playing' && !audio.ended) {
+        this.interruptedBySystem = true;
+        this.userIntent = 'paused';
+      }
+      if (usePlayerStore.getState().status === 'playing' || usePlayerStore.getState().status === 'buffering') {
         usePlayerStore.getState().setStatus('paused');
       }
-      if (typeof navigator !== 'undefined' && 'mediaSession' in navigator) {
-        navigator.mediaSession.playbackState = 'paused';
+      this.setMediaPlaybackState('paused');
+      if (!isDocumentHidden()) {
+        this.syncMediaSessionPosition(true);
       }
       this.emitVideoSync({ type: 'pause' });
     });
 
-    const armStallWatchdog = () => {
+    const armStallWatchdog = (reason: StreamFailureReason) => {
       if (!this.stallTimer) {
         this.stallTimer = setTimeout(() => {
           this.stallTimer = null;
           if (slot.id === this.activeDeckId && !audio.paused) {
-            void this.recoverActiveStream(true);
+            this.handleStreamFailure(reason, true);
           }
         }, 1200);
       }
@@ -503,7 +808,7 @@ export class AuralisAudioEngine {
       // Only count mid-playback starvation as an underrun (not initial load or explicit seeks)
       if (slot.hasStartedPlaying && !slot.isSeeking) {
         usePlayerStore.getState().incrementUnderrun();
-        armStallWatchdog();
+        armStallWatchdog('waiting');
       }
       this.emitVideoSync({ type: 'waiting' });
     });
@@ -512,13 +817,24 @@ export class AuralisAudioEngine {
       if (slot.id !== this.activeDeckId || audio.paused) return;
       usePlayerStore.getState().incrementStall();
       usePlayerStore.getState().setStatus('buffering');
-      armStallWatchdog();
+      armStallWatchdog('stalled');
       this.emitVideoSync({ type: 'waiting' });
+    });
+
+    audio.addEventListener('emptied', () => {
+      if (slot.id !== this.activeDeckId || this.isChangingSrc || this.isCrossfading) return;
+      if (slot.hasStartedPlaying && this.userIntent === 'playing' && !audio.ended) {
+        this.handleStreamFailure('emptied', false);
+      }
     });
 
     audio.addEventListener('error', () => {
       if (slot.id !== this.activeDeckId) return;
-      void this.recoverActiveStream(false);
+      if (this.stallTimer) {
+        clearTimeout(this.stallTimer);
+        this.stallTimer = null;
+      }
+      void this.handleActiveDeckError();
     });
 
     audio.addEventListener('ended', () => {
@@ -530,7 +846,9 @@ export class AuralisAudioEngine {
       const sleep = useSettingsStore.getState().sleepTimer;
       if (sleep.mode === 'end_of_track') {
         useSettingsStore.getState().cancelSleepTimer();
+        this.userIntent = 'paused';
         usePlayerStore.getState().setStatus('paused');
+        this.setMediaPlaybackState('paused');
         this.emitToast('Sleep timer paused at end of track');
         return;
       }
@@ -551,15 +869,34 @@ export class AuralisAudioEngine {
     return activeList[nextIdx] ?? null;
   }
 
+  private isTrackCachedForOffline(track: Track): boolean {
+    if (track.sourceType === 'local') return true;
+    const rawUrl = track.previewUrl || track.streamUrl || '';
+    if (rawUrl.startsWith('blob:') || rawUrl.startsWith('data:')) return true;
+    const standby = this.standbyDeck;
+    if (standby.trackId === track.id && standby.preloaded && standby.el.src && standby.el.readyState >= 2) {
+      return true;
+    }
+    const active = this.activeDeck;
+    if (active.trackId === track.id && active.el.src && active.el.readyState >= 2) {
+      return true;
+    }
+    return false;
+  }
+
   private async preloadNextTrack(): Promise<void> {
     const next = this.peekNextTrack();
     if (!next || this.preloadingTrackId === next.id) return;
     if (this.standbyDeck.trackId === next.id && this.standbyDeck.preloaded) return;
+    if (connectivity.isOffline()) return;
 
     this.preloadingTrackId = next.id;
     try {
       const quality = usePlayerStore.getState().quality;
-      const res = await musicProvider.streamUrl(next.id, quality, next);
+      // Resolve fresh stream URL at ~50% progress so expiring CDN URLs are warm & valid
+      const hintForResolve =
+        next.sourceType === 'saavn' ? { ...next, previewUrl: '', streamUrl: '' } : next;
+      const res = await musicProvider.streamUrl(next.id, quality, hintForResolve);
       // Confirm active track hasn't changed while resolving
       if (this.peekNextTrack()?.id !== next.id) return;
       const standby = this.standbyDeck;
@@ -567,8 +904,7 @@ export class AuralisAudioEngine {
       standby.preloaded = true;
       standby.el.preload = 'auto';
       if (standby.el.src !== res.url) {
-        standby.el.src = res.url;
-        standby.el.load();
+        this.setDeckSrcSafe(standby, res.url);
       }
     } catch {
       // Preload is best-effort
@@ -578,20 +914,30 @@ export class AuralisAudioEngine {
   }
 
   private async triggerTransition(fadeSec: number): Promise<void> {
+    if (isDocumentHidden()) return;
     const next = useQueueStore.getState().nextTrack();
     if (!next) return;
 
     this.isCrossfading = true;
     const outSlot = this.activeDeck;
     const inSlot = this.standbyDeck;
+    const token = this.recovery.resetForTrack(next.id);
+    this.expiredUrlReResolvedTrackId = null;
 
     try {
       if (!inSlot.preloaded || inSlot.trackId !== next.id || !inSlot.el.src) {
+        if (connectivity.isOffline() && !this.isTrackCachedForOffline(next)) {
+          this.isCrossfading = false;
+          await this.playTrack(next);
+          return;
+        }
         const quality = usePlayerStore.getState().quality;
-        const res = await musicProvider.streamUrl(next.id, quality, next);
+        const { signal } = this.recovery.createAttemptSignal();
+        this.recovery.startLoadTimeout(token, next.id);
+        const res = await musicProvider.streamUrl(next.id, quality, next, signal);
+        if (token !== this.recovery.getToken()) return;
         inSlot.trackId = next.id;
-        inSlot.el.src = res.url;
-        inSlot.el.load();
+        this.setDeckSrcSafe(inSlot, res.url);
       }
 
       this.activeDeckId = inSlot.id;
@@ -612,12 +958,40 @@ export class AuralisAudioEngine {
       this.updateMediaSessionMetadata(next);
       useLibraryStore.getState().pushHistory(next);
 
+      this.userIntent = 'playing';
+      this.interruptedBySystem = false;
       await inSlot.el.play();
+
+      const finish = () => {
+        if (this.crossfadeRaf) {
+          cancelAnimationFrame(this.crossfadeRaf);
+          this.crossfadeRaf = null;
+        }
+        this.crossfadeFinish = null;
+        if (outSlot.id === 'A') {
+          this.graph?.setDeckMix(0, 1, 0.015);
+        } else {
+          this.graph?.setDeckMix(1, 0, 0.015);
+        }
+        this.pauseSlotProgrammatically(outSlot.el);
+        outSlot.el.currentTime = 0;
+        this.isCrossfading = false;
+      };
+      this.crossfadeFinish = finish;
+
+      if (isDocumentHidden()) {
+        finish();
+        return;
+      }
 
       const startMs = performance.now();
       const durationMs = Math.max(50, fadeSec * 1000);
 
       const step = () => {
+        if (isDocumentHidden()) {
+          finish();
+          return;
+        }
         const elapsed = performance.now() - startMs;
         const p = Math.min(1, elapsed / durationMs);
         const { outGain, inGain } = computeEqualPowerGains(p);
@@ -630,70 +1004,123 @@ export class AuralisAudioEngine {
         if (p < 1) {
           this.crossfadeRaf = requestAnimationFrame(step);
         } else {
-          this.crossfadeRaf = null;
-          outSlot.el.pause();
-          outSlot.el.currentTime = 0;
-          this.isCrossfading = false;
+          finish();
         }
       };
 
       this.crossfadeRaf = requestAnimationFrame(step);
     } catch {
+      this.crossfadeFinish = null;
       this.isCrossfading = false;
       await this.playTrack(next);
     }
   }
 
-  private async recoverActiveStream(stepDown: boolean): Promise<void> {
+  private async handleActiveDeckError(): Promise<void> {
+    const track = usePlayerStore.getState().currentTrack;
+    if (!track || this.immediateRecoveryInFlight) return;
+
+    const slot = this.activeDeck;
+    const resumePos = slot.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
+    const shouldResume = this.userIntent === 'playing' && !this.interruptedBySystem;
+
+    // On 403 / expired stream URL while online: immediately re-resolve once and resume at exact position
+    if (
+      !connectivity.isOffline() &&
+      track.sourceType !== 'local' &&
+      this.expiredUrlReResolvedTrackId !== track.id
+    ) {
+      this.expiredUrlReResolvedTrackId = track.id;
+      this.immediateRecoveryInFlight = true;
+      const { signal, token } = this.recovery.createAttemptSignal();
+      this.recovery.startLoadTimeout(token, track.id);
+      try {
+        await this.performStreamRecoveryAttempt(track.id, false, resumePos, shouldResume, signal, token);
+        return;
+      } catch {
+        if (token !== this.recovery.getToken() || signal.aborted) return;
+        this.recovery.clearLoadTimeout();
+      } finally {
+        this.immediateRecoveryInFlight = false;
+      }
+    }
+
+    this.handleStreamFailure('error', false);
+  }
+
+  private handleStreamFailure(reason: StreamFailureReason, stepDown: boolean): void {
     const track = usePlayerStore.getState().currentTrack;
     if (!track) return;
 
-    if (this.retryCount >= RETRY_BACKOFF_MS.length) {
-      this.retryCount = 0;
-      this.emitToast(`Skipped "${track.title}" — stream unavailable`);
-      await this.next({ autoAdvance: true });
-      return;
-    }
-
-    const backoff = RETRY_BACKOFF_MS[this.retryCount] ?? 2000;
-    this.retryCount += 1;
+    const slot = this.activeDeck;
+    const resumePos = slot.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
+    const shouldResume = this.userIntent === 'playing' && !this.interruptedBySystem;
 
     if (stepDown) {
       const nextQuality = stepDownQuality(usePlayerStore.getState().quality);
       usePlayerStore.getState().setQuality(nextQuality);
     }
 
-    const resumePos = this.activeDeck.el.currentTime || 0;
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    if (connectivity.isOffline()) {
+      usePlayerStore.getState().setStatus('buffering');
+    } else {
+      void connectivity.probeNow('manual');
+    }
 
-    this.retryTimer = setTimeout(async () => {
-      try {
-        const q = usePlayerStore.getState().quality;
-        // Re-resolve fresh stream URL via MusicProvider (handles expired/failed URLs)
-        const res = await musicProvider.streamUrl(track.id, q, {
-          ...track,
-          previewUrl: '',
-          streamUrl: '',
-        });
-        const slot = this.activeDeck;
-        slot.el.src = res.url;
-        slot.el.load();
-        if (resumePos > 0.5) {
-          const seekOnMeta = () => {
-            slot.el.removeEventListener('loadedmetadata', seekOnMeta);
-            try {
-              slot.el.currentTime = resumePos;
-            } catch {
-              // ignore seek errors before buffered
-            }
-          };
-          slot.el.addEventListener('loadedmetadata', seekOnMeta);
+    this.recovery.scheduleRecovery({
+      trackId: track.id,
+      reason,
+      stepDown,
+      resumePositionSec: resumePos,
+      shouldResume,
+    });
+  }
+
+  private async performStreamRecoveryAttempt(
+    trackId: string,
+    stepDown: boolean,
+    resumePositionSec: number,
+    shouldResume: boolean,
+    signal: AbortSignal,
+    token: number,
+  ): Promise<void> {
+    const track = usePlayerStore.getState().currentTrack;
+    if (!track || track.id !== trackId || token !== this.recovery.getToken()) return;
+
+    if (stepDown) {
+      const nextQuality = stepDownQuality(usePlayerStore.getState().quality);
+      usePlayerStore.getState().setQuality(nextQuality);
+    }
+
+    const q = usePlayerStore.getState().quality;
+    const res = await musicProvider.streamUrl(
+      track.id,
+      q,
+      { ...track, previewUrl: '', streamUrl: '' },
+      signal,
+    );
+    if (signal.aborted || token !== this.recovery.getToken()) return;
+
+    const slot = this.activeDeck;
+    this.setDeckSrcSafe(slot, res.url);
+
+    if (resumePositionSec > 0.5) {
+      const seekOnMeta = () => {
+        slot.el.removeEventListener('loadedmetadata', seekOnMeta);
+        try {
+          slot.el.currentTime = resumePositionSec;
+        } catch {
+          // ignore seek errors before buffered
         }
-        await slot.el.play();
-      } catch {
-        void this.recoverActiveStream(true);
-      }
-    }, backoff);
+      };
+      slot.el.addEventListener('loadedmetadata', seekOnMeta);
+    }
+
+    if (shouldResume) {
+      this.graph?.setMicroFade(0.001, 0);
+      await slot.el.play();
+      this.graph?.setMicroFade(1, 0.02);
+    }
   }
 
   private beginTrackAnalytics(track: Track): void {
@@ -715,19 +1142,21 @@ export class AuralisAudioEngine {
 
   async playTrack(track: Track, startPositionSec = 0): Promise<void> {
     this.beginTrackAnalytics(track);
+    this.cancelPendingPauseFade();
     const token = ++this.resolvingSeq;
     this.lastResolvingToken = token;
+    const recoveryToken = this.recovery.resetForTrack(track.id);
+    this.immediateRecoveryInFlight = false;
+    this.expiredUrlReResolvedTrackId = null;
+    this.userIntent = 'playing';
+    this.interruptedBySystem = false;
 
     if (this.crossfadeRaf) {
       cancelAnimationFrame(this.crossfadeRaf);
       this.crossfadeRaf = null;
     }
+    this.crossfadeFinish = null;
     this.isCrossfading = false;
-    this.retryCount = 0;
-    if (this.retryTimer) {
-      clearTimeout(this.retryTimer);
-      this.retryTimer = null;
-    }
     if (this.stallTimer) {
       clearTimeout(this.stallTimer);
       this.stallTimer = null;
@@ -739,30 +1168,99 @@ export class AuralisAudioEngine {
     const initialQuality = pickInitialQualityFromConnection(navConn);
     usePlayerStore.getState().setQuality(initialQuality);
     usePlayerStore.getState().setTrack(track);
-    usePlayerStore.getState().setStatus('loading');
     usePlaybackClockStore.getState().setClock(startPositionSec, track.duration || 0, 0);
 
     this.intelligence.reset(track.id);
     this.updateMediaSessionMetadata(track);
     this.applyAlbumPresetForTrack(track);
 
-    // Pause standby deck cleanly
+    // Offline guard: if offline and track is not cached/preloaded, stay responsive with clear toast + Retry
+    if (connectivity.isOffline() && !this.isTrackCachedForOffline(track)) {
+      this.userIntent = 'paused';
+      const active = this.activeDeck;
+      if (active.trackId !== track.id) {
+        active.trackId = track.id;
+        active.preloaded = false;
+        active.hasStartedPlaying = false;
+        active.isSeeking = false;
+        this.pauseSlotProgrammatically(active.el);
+        this.clearDeckSrcSafe(active);
+      } else {
+        this.pauseSlotProgrammatically(active.el);
+      }
+      usePlayerStore.getState().setStatus('error', 'Offline — reconnect to stream this track');
+      this.setMediaPlaybackState('paused');
+      this.emitToast(`You're offline — "${track.title}" isn't cached`);
+      return;
+    }
+
+    usePlayerStore.getState().setStatus('loading');
+
+    // Reuse warmed standby deck if it already preloaded this exact track cleanly
     const standby = this.standbyDeck;
-    standby.el.pause();
+    if (
+      standby.trackId === track.id &&
+      standby.preloaded &&
+      standby.el.src &&
+      !standby.el.error &&
+      startPositionSec <= 0.5
+    ) {
+      const prevActive = this.activeDeck;
+      if (this.graph && !this.dspBypassedForStability) {
+        this.graph.setMicroFade(0.0001, 0.015);
+      }
+      this.pauseSlotProgrammatically(prevActive.el);
+      prevActive.el.currentTime = 0;
+      prevActive.preloaded = false;
+
+      this.activeDeckId = standby.id;
+      standby.preloaded = false;
+      standby.hasStartedPlaying = false;
+      standby.isSeeking = false;
+      usePlayerStore.getState().setActiveDeck(standby.id);
+
+      this.recovery.startLoadTimeout(recoveryToken, track.id);
+      try {
+        this.graph?.setDeckMix(standby.id === 'A' ? 1 : 0, standby.id === 'B' ? 1 : 0, 0.02);
+        this.graph?.setMicroFade(0.001, 0);
+        await standby.el.play();
+        this.graph?.setMicroFade(1, 0.02);
+        if (this.ctx && this.ctx.state !== 'running') {
+          void this.resumeContextWithRetry();
+        }
+        usePlayerStore.getState().setStatus('playing');
+        useLibraryStore.getState().pushHistory(track);
+        void usePlayerStore.getState().persistNow();
+        return;
+      } catch {
+        // Fall back to fresh resolution below if preloaded URL expired
+        standby.trackId = null;
+      }
+    }
+
+    // Pause standby deck cleanly
+    this.pauseSlotProgrammatically(standby.el);
     standby.preloaded = false;
     standby.trackId = null;
 
+    // Smooth gain down on active deck before swapping src
+    if (this.graph && !this.dspBypassedForStability && !this.activeDeck.el.paused) {
+      this.graph.setMicroFade(0.0001, 0.015);
+    }
+
+    const { signal } = this.recovery.createAttemptSignal();
+    this.recovery.startLoadTimeout(recoveryToken, track.id);
+
     try {
-      const resolved = await musicProvider.streamUrl(track.id, initialQuality, track);
-      if (this.lastResolvingToken !== token) return;
+      const resolved = await musicProvider.streamUrl(track.id, initialQuality, track, signal);
+      if (this.lastResolvingToken !== token || signal.aborted) return;
 
       const active = this.activeDeck;
       active.trackId = track.id;
       active.preloaded = false;
       active.hasStartedPlaying = false;
       active.isSeeking = false;
-      active.el.src = resolved.url;
-      active.el.load();
+      this.setDeckSrcSafe(active, resolved.url);
 
       if (startPositionSec > 0.5) {
         const onMeta = () => {
@@ -777,49 +1275,100 @@ export class AuralisAudioEngine {
       }
 
       this.graph?.setDeckMix(active.id === 'A' ? 1 : 0, active.id === 'B' ? 1 : 0, 0.02);
-      this.graph?.setMicroFade(1, 0.025);
+      this.graph?.setMicroFade(0.001, 0);
       await active.el.play();
+      this.graph?.setMicroFade(1, 0.02);
+
+      if (this.ctx && this.ctx.state !== 'running') {
+        void this.resumeContextWithRetry();
+      }
 
       usePlayerStore.getState().setStatus('playing');
       useLibraryStore.getState().pushHistory(track);
       void usePlayerStore.getState().persistNow();
     } catch (err) {
-      if (this.lastResolvingToken !== token) return;
+      if (this.lastResolvingToken !== token || signal.aborted) return;
+      this.recovery.clearLoadTimeout();
+      if (connectivity.isOffline()) {
+        this.userIntent = 'paused';
+        usePlayerStore.getState().setStatus('error', 'Offline — reconnect to stream this track');
+        this.emitToast(`You're offline — could not play "${track.title}"`);
+        return;
+      }
       const msg = err instanceof Error ? err.message : 'Stream playback failed';
       usePlayerStore.getState().setStatus('error', msg);
       this.emitToast(`Could not play "${track.title}"`);
     }
   }
 
+  async retryCurrentTrack(): Promise<void> {
+    const current = usePlayerStore.getState().currentTrack;
+    if (!current) return;
+    const savedPos =
+      this.activeDeck.trackId === current.id && this.activeDeck.el.src
+        ? this.activeDeck.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0
+        : usePlaybackClockStore.getState().elapsedSec || 0;
+    await this.playTrack(current, savedPos);
+  }
+
   async play(): Promise<void> {
+    this.cancelPendingPauseFade();
+    this.userIntent = 'playing';
+    this.interruptedBySystem = false;
     await this.ensureInitialized();
+
+    const current = usePlayerStore.getState().currentTrack;
     const el = this.activeDeck.el;
-    if (!el.src) {
-      const current = usePlayerStore.getState().currentTrack;
+    if (
+      !el.src ||
+      (current && this.activeDeck.trackId !== current.id) ||
+      usePlayerStore.getState().status === 'error'
+    ) {
       if (current) {
-        const savedPos = usePlaybackClockStore.getState().elapsedSec;
+        const savedPos =
+          this.activeDeck.trackId === current.id && el.src
+            ? el.currentTime || usePlaybackClockStore.getState().elapsedSec
+            : usePlaybackClockStore.getState().elapsedSec;
         await this.playTrack(current, savedPos);
       }
       return;
     }
-    this.graph?.setMicroFade(1, 0.025);
+
+    this.graph?.setMicroFade(0.001, 0);
     await el.play();
+    this.graph?.setMicroFade(1, 0.02);
+    if (this.ctx && this.ctx.state !== 'running') {
+      void this.resumeContextWithRetry();
+    }
     usePlayerStore.getState().setStatus('playing');
+    this.setMediaPlaybackState('playing');
   }
 
   pause(): void {
+    this.cancelPendingPauseFade();
+    this.userIntent = 'paused';
+    this.interruptedBySystem = false;
+    this.recovery.cancelPendingRecovery();
+    if (this.stallTimer) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
     const el = this.activeDeck.el;
-    if (this.graph) {
-      this.graph.setMicroFade(0.0001, 0.02);
-      setTimeout(() => {
-        el.pause();
-        this.graph?.setMicroFade(1, 0.01);
+    if (this.graph && !this.dspBypassedForStability) {
+      this.graph.setMicroFade(0.0001, 0.015);
+      this.pauseFadeTimer = setTimeout(() => {
+        this.pauseFadeTimer = null;
+        this.pauseSlotProgrammatically(el);
+        this.graph?.setMicroFade(1, 0.015);
         usePlayerStore.getState().setStatus('paused');
+        this.setMediaPlaybackState('paused');
         void usePlayerStore.getState().persistNow();
-      }, 25);
+      }, 35);
     } else {
-      el.pause();
+      this.pauseSlotProgrammatically(el);
       usePlayerStore.getState().setStatus('paused');
+      this.setMediaPlaybackState('paused');
+      void usePlayerStore.getState().persistNow();
     }
   }
 
@@ -894,11 +1443,14 @@ export class AuralisAudioEngine {
     this.boundLifecycleCleanup?.();
     this.settingsUnsub?.();
     this.intelligence.dispose();
+    this.recovery.dispose();
+    this.cancelPendingPauseFade();
     if (this.crossfadeRaf) cancelAnimationFrame(this.crossfadeRaf);
-    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.crossfadeFinish = null;
+    if (this.ctxResumeTimer) clearTimeout(this.ctxResumeTimer);
     if (this.stallTimer) clearTimeout(this.stallTimer);
-    this.decks.A.el.pause();
-    this.decks.B.el.pause();
+    this.pauseSlotProgrammatically(this.decks.A.el);
+    this.pauseSlotProgrammatically(this.decks.B.el);
     if (this.ctx && this.ctx.state !== 'closed') {
       void this.ctx.close().catch(() => {});
     }
