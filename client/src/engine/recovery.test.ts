@@ -173,4 +173,52 @@ describe('StreamRecoveryController', () => {
 
     ctrl.dispose();
   });
+
+  it('counts onConnectivityRestored recovery against the 5-attempt max retry budget', async () => {
+    let offline = true;
+    let attemptCount = 0;
+    const onBudgetExhausted = vi.fn();
+
+    const ctrl = new StreamRecoveryController({
+      isOffline: () => offline,
+      onStateChange: () => {},
+      onAttemptRecover: async () => {
+        attemptCount += 1;
+        throw new Error('CDN still failing');
+      },
+      onBudgetExhausted,
+      onLoadTimeout: () => {},
+    });
+
+    ctrl.resetForTrack('track-budget');
+    ctrl.scheduleRecovery({
+      trackId: 'track-budget',
+      reason: 'error',
+      stepDown: false,
+      resumePositionSec: 30,
+      shouldResume: true,
+    });
+
+    expect(ctrl.getState().waitingForOnline).toBe(true);
+    expect(attemptCount).toBe(0);
+
+    // Network comes back -> attempt 1 runs immediately
+    offline = false;
+    ctrl.onConnectivityRestored();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(attemptCount).toBe(1);
+
+    // Remaining retries: 2s (attempt 2), 4s (attempt 3), 8s (attempt 4), 8s (attempt 5) -> exhausted
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(attemptCount).toBe(2);
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(attemptCount).toBe(3);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(attemptCount).toBe(4);
+    await vi.advanceTimersByTimeAsync(8000);
+    expect(attemptCount).toBe(5);
+    expect(onBudgetExhausted).toHaveBeenCalledWith('track-budget');
+
+    ctrl.dispose();
+  });
 });

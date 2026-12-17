@@ -10,6 +10,7 @@ import {
   type Track,
 } from '../providers/schemas';
 import { api, getApiToken } from '../services/api';
+import { connectivity } from '../services/connectivity';
 import { useLibraryStore } from '../stores/libraryStore';
 import { devRecLog, recStorageKey, resolveRecUserId } from './identity';
 import { getUserProfileSnapshot, recordNotInterestedSignal } from './listenTracker';
@@ -290,7 +291,11 @@ export async function computePickedForYou({
   }
 
   // Offline shortcut -> immediately serve user's cached picks if available
-  if (typeof navigator !== 'undefined' && navigator.onLine === false && cached && cached.tracks.length > 0) {
+  if (
+    (connectivity.isOffline() || (typeof navigator !== 'undefined' && navigator.onLine === false)) &&
+    cached &&
+    cached.tracks.length > 0
+  ) {
     return { ...cached, isStaleCache: true, source: 'cached' };
   }
 

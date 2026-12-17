@@ -119,4 +119,44 @@ describe('ConnectivityService state machine', () => {
     expect(svc.getSnapshot().status).toBe('online');
     expect(localStorage.length).toBe(0);
   });
+
+  it('emits becameOffline once when window offline fires with navigator.onLine false and probe fails, without repeating on subsequent polls', async () => {
+    let navOnline = true;
+    let reachable = true;
+    const fetchMock = vi.fn(async () => {
+      if (!reachable) throw new Error('Offline');
+      return new Response('ok', { status: 200 });
+    }) as unknown as typeof fetch;
+
+    const svc = new ConnectivityService({
+      fetchFn: fetchMock,
+      isNavigatorOnline: () => navOnline,
+      isDocumentHidden: () => false,
+      probeTimeoutMs: 3000,
+      pollIntervalMs: 5000,
+    });
+
+    const events: ConnectivityChangeEvent[] = [];
+    svc.subscribe((ev) => events.push(ev));
+
+    const stop = svc.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(svc.getSnapshot().status).toBe('online');
+
+    // Simulate OS/browser firing offline event while navigator.onLine becomes false
+    navOnline = false;
+    reachable = false;
+    window.dispatchEvent(new Event('offline'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(svc.getSnapshot().status).toBe('offline');
+    expect(svc.getSnapshot().probeFailed).toBe(true);
+    expect(events.filter((e) => e.becameOffline)).toHaveLength(1);
+
+    // Subsequent 5s offline poll failure must not re-emit becameOffline
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(events.filter((e) => e.becameOffline)).toHaveLength(1);
+
+    stop();
+  });
 });

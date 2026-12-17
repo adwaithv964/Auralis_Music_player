@@ -67,6 +67,10 @@ const {
   searchSaavnTracks,
   resolveVerifiedAudioStream,
 } = require('./searchEngine');
+const {
+  validateSaavnGatewayUrl,
+  validateSaavnStreamQuery,
+} = require('./security/requestValidation');
 const { searchAll } = require('./search');
 const {
   findBestMusicVideo,
@@ -1170,12 +1174,16 @@ app.get("/api/video-map/quota", wrap(async (_req, res) => {
 
 // ── Direct lookup by title+artist+album with strict verification ────────────
 app.get("/api/saavn/stream", wrap(async (req, res) => {
-  const reqId = req.headers['x-request-id'] || req.query.requestId || Math.random().toString(36).slice(2, 8);
-  res.setHeader('X-Request-Id', reqId);
-  const { title, artist, album } = req.query;
-  if (!title) return res.status(400).json({ error: "title required", requestId: reqId });
+  const parsed = validateSaavnStreamQuery(req.query, req.headers);
+  if (!parsed.ok) {
+    if (parsed.requestId) res.setHeader('X-Request-Id', parsed.requestId);
+    return res.status(parsed.status).json({ error: parsed.error, ...(parsed.requestId ? { requestId: parsed.requestId } : {}) });
+  }
 
-  console.log(`[saavn-stream][${reqId}] Request: title="${title}" artist="${artist || ''}" album="${album || ''}"`);
+  const { title, artist, album, requestId: reqId } = parsed.data;
+  res.setHeader('X-Request-Id', reqId);
+
+  console.log(`[saavn-stream][${reqId}] Request: title="${title.slice(0, 80)}" artist="${artist.slice(0, 80)}" album="${album.slice(0, 80)}"`);
   const resolved = await resolveVerifiedAudioStream(title, artist, album);
   if (resolved?.streamUrl) {
     console.log(`[saavn-stream][${reqId}] Success via ${resolved.via}`);
@@ -2139,27 +2147,13 @@ app.get("/api/ytdlp-test", wrap(async (req, res) => {
 
 /** GET /api/saavn-india-gateway — allowlisted JioSaavn metadata proxy for local/direct Express parity with Vercel */
 app.get("/api/saavn-india-gateway", wrap(async (req, res) => {
-  const rawUrl = typeof req.query.url === "string" ? req.query.url : "";
-  if (!rawUrl) {
-    return res.status(400).json({ error: "Missing url parameter" });
-  }
-  let targetUrl;
-  try {
-    targetUrl = new URL(rawUrl);
-  } catch {
-    return res.status(400).json({ error: "Invalid url parameter" });
-  }
-  const host = targetUrl.hostname.toLowerCase();
-  const isAllowedHost =
-    host === "jiosaavn.com" ||
-    host.endsWith(".jiosaavn.com") ||
-    host === "saavn.com" ||
-    host.endsWith(".saavn.com");
-  if (targetUrl.protocol !== "https:" || !isAllowedHost) {
-    return res.status(403).json({ error: "Target host not allowed" });
+  const validation = validateSaavnGatewayUrl(req.query?.url);
+  if (!validation.ok) {
+    return res.status(validation.status).json({ error: validation.error });
   }
   try {
-    const upstream = await fetch(targetUrl.toString(), {
+    const upstream = await fetch(validation.url, {
+      redirect: "error",
       headers: {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
         Accept: "application/json, text/plain, */*",

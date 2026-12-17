@@ -254,8 +254,10 @@ export class ConnectivityService {
       return;
     }
     this.snapshot = next;
+    const wasConfirmedOffline = prev.status === 'offline' && prev.probeFailed;
+    const isConfirmedOffline = next.status === 'offline' && next.probeFailed;
     const becameOnline = prev.probeFailed && !next.probeFailed && next.status === 'online';
-    const becameOffline = prev.status !== 'offline' && next.status === 'offline' && next.probeFailed;
+    const becameOffline = !wasConfirmedOffline && isConfirmedOffline;
     const ev: ConnectivityChangeEvent = {
       snapshot: next,
       prevSnapshot: prev,

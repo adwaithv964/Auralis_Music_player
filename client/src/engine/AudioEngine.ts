@@ -138,6 +138,7 @@ export class AuralisAudioEngine {
   private interruptedBySystem = false;
   private isProgrammaticPause = false;
   private isChangingSrc = false;
+  private immediateRecoveryInFlight = false;
   private expiredUrlReResolvedTrackId: string | null = null;
   private lastClockPushMs = 0;
   private lastMediaPosPushMs = 0;
@@ -200,6 +201,9 @@ export class AuralisAudioEngine {
         if (token !== this.recovery.getToken()) return;
         const track = usePlayerStore.getState().currentTrack;
         if (!track || track.id !== trackId) return;
+        this.userIntent = 'paused';
+        this.pauseSlotProgrammatically(this.activeDeck.el);
+        this.setMediaPlaybackState('paused');
         usePlayerStore.getState().setStatus('error', 'Stream loading timed out — tap Retry');
         this.emitToast(`"${track.title}" took too long to load`);
       },
@@ -618,6 +622,21 @@ export class AuralisAudioEngine {
     }
   }
 
+  private clearDeckSrcSafe(slot: DeckSlot): void {
+    this.isChangingSrc = true;
+    try {
+      slot.el.removeAttribute('src');
+      slot.el.load();
+      try {
+        slot.el.currentTime = 0;
+      } catch {
+        // ignore if media element has no active resource
+      }
+    } finally {
+      this.isChangingSrc = false;
+    }
+  }
+
   private pauseSlotProgrammatically(el: HTMLAudioElement): void {
     this.isProgrammaticPause = true;
     try {
@@ -670,11 +689,12 @@ export class AuralisAudioEngine {
         }
       }
 
-      // Prefetch next track ONLY after passing ~50% progress (and >= 10s buffered ahead), max 1 track ahead
+      // Prefetch next track ONLY after passing ~50% progress (and >= 10s buffered ahead, or remainder for short tracks), max 1 track ahead
+      const requiredBuffer = Math.min(PRELOAD_BUFFER_THRESHOLD_SEC, Math.max(0, dur - cur - 0.5));
       if (
         dur > 0 &&
         cur / dur >= PRELOAD_PROGRESS_THRESHOLD &&
-        bufferedAhead >= PRELOAD_BUFFER_THRESHOLD_SEC &&
+        bufferedAhead >= requiredBuffer &&
         !this.standbyDeck.preloaded &&
         !connectivity.isOffline()
       ) {
@@ -998,7 +1018,7 @@ export class AuralisAudioEngine {
 
   private async handleActiveDeckError(): Promise<void> {
     const track = usePlayerStore.getState().currentTrack;
-    if (!track) return;
+    if (!track || this.immediateRecoveryInFlight) return;
 
     const slot = this.activeDeck;
     const resumePos = slot.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
@@ -1011,6 +1031,7 @@ export class AuralisAudioEngine {
       this.expiredUrlReResolvedTrackId !== track.id
     ) {
       this.expiredUrlReResolvedTrackId = track.id;
+      this.immediateRecoveryInFlight = true;
       const { signal, token } = this.recovery.createAttemptSignal();
       this.recovery.startLoadTimeout(token, track.id);
       try {
@@ -1019,6 +1040,8 @@ export class AuralisAudioEngine {
       } catch {
         if (token !== this.recovery.getToken() || signal.aborted) return;
         this.recovery.clearLoadTimeout();
+      } finally {
+        this.immediateRecoveryInFlight = false;
       }
     }
 
@@ -1123,6 +1146,7 @@ export class AuralisAudioEngine {
     const token = ++this.resolvingSeq;
     this.lastResolvingToken = token;
     const recoveryToken = this.recovery.resetForTrack(track.id);
+    this.immediateRecoveryInFlight = false;
     this.expiredUrlReResolvedTrackId = null;
     this.userIntent = 'playing';
     this.interruptedBySystem = false;
@@ -1153,7 +1177,17 @@ export class AuralisAudioEngine {
     // Offline guard: if offline and track is not cached/preloaded, stay responsive with clear toast + Retry
     if (connectivity.isOffline() && !this.isTrackCachedForOffline(track)) {
       this.userIntent = 'paused';
-      this.pauseSlotProgrammatically(this.activeDeck.el);
+      const active = this.activeDeck;
+      if (active.trackId !== track.id) {
+        active.trackId = track.id;
+        active.preloaded = false;
+        active.hasStartedPlaying = false;
+        active.isSeeking = false;
+        this.pauseSlotProgrammatically(active.el);
+        this.clearDeckSrcSafe(active);
+      } else {
+        this.pauseSlotProgrammatically(active.el);
+      }
       usePlayerStore.getState().setStatus('error', 'Offline — reconnect to stream this track');
       this.setMediaPlaybackState('paused');
       this.emitToast(`You're offline — "${track.title}" isn't cached`);
@@ -1270,7 +1304,10 @@ export class AuralisAudioEngine {
   async retryCurrentTrack(): Promise<void> {
     const current = usePlayerStore.getState().currentTrack;
     if (!current) return;
-    const savedPos = this.activeDeck.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
+    const savedPos =
+      this.activeDeck.trackId === current.id && this.activeDeck.el.src
+        ? this.activeDeck.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0
+        : usePlaybackClockStore.getState().elapsedSec || 0;
     await this.playTrack(current, savedPos);
   }
 
@@ -1282,9 +1319,16 @@ export class AuralisAudioEngine {
 
     const current = usePlayerStore.getState().currentTrack;
     const el = this.activeDeck.el;
-    if (!el.src || usePlayerStore.getState().status === 'error') {
+    if (
+      !el.src ||
+      (current && this.activeDeck.trackId !== current.id) ||
+      usePlayerStore.getState().status === 'error'
+    ) {
       if (current) {
-        const savedPos = el.currentTime || usePlaybackClockStore.getState().elapsedSec;
+        const savedPos =
+          this.activeDeck.trackId === current.id && el.src
+            ? el.currentTime || usePlaybackClockStore.getState().elapsedSec
+            : usePlaybackClockStore.getState().elapsedSec;
         await this.playTrack(current, savedPos);
       }
       return;

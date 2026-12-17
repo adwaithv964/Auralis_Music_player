@@ -194,15 +194,13 @@ export class StreamRecoveryController {
     }
 
     const delayMs = this.backoffMs[this.attempt] ?? 8000;
-    const nextAttempt = this.attempt + 1;
-    this.attempt = nextAttempt;
     this.waitingForOnline = false;
     this.setReconnecting(true);
 
     const scheduledToken = this.token;
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
-      void this.runAttempt(scheduledToken, nextAttempt);
+      void this.runAttempt(scheduledToken);
     }, delayMs);
   }
 
@@ -213,8 +211,7 @@ export class StreamRecoveryController {
 
     this.clearRetryTimer();
     this.waitingForOnline = false;
-    const attemptNum = Math.max(1, this.attempt);
-    void this.runAttempt(this.token, attemptNum);
+    void this.runAttempt(this.token);
   }
 
   dispose(): void {
@@ -228,7 +225,7 @@ export class StreamRecoveryController {
     this.reconnecting = false;
   }
 
-  private async runAttempt(scheduledToken: number, attemptNum: number): Promise<void> {
+  private async runAttempt(scheduledToken: number): Promise<void> {
     if (scheduledToken !== this.token || !this.currentTrackId || !this.pending) return;
 
     if (this.isOffline()) {
@@ -238,6 +235,18 @@ export class StreamRecoveryController {
     }
 
     const trackId = this.currentTrackId;
+    if (this.attempt >= this.backoffMs.length) {
+      this.clearTimers();
+      this.attempt = 0;
+      this.waitingForOnline = false;
+      this.pending = null;
+      this.setReconnecting(false);
+      this.onBudgetExhausted(trackId);
+      return;
+    }
+
+    const attemptNum = this.attempt + 1;
+    this.attempt = attemptNum;
     const snapshot = { ...this.pending };
     this.inFlight = true;
     const { signal, token } = this.createAttemptSignal();
