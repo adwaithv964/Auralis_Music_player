@@ -98,12 +98,27 @@ function signRefreshToken(userId) {
   return jwt.sign({ sub: String(userId) }, REFRESH_SECRET, { expiresIn: REFRESH_TTL });
 }
 
-const port     = process.env.PORT || 4173;
-const mongoURI = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/auralis";
+const port         = process.env.PORT || 4173;
+const mongoURI     = process.env.MONGODB_URI || "mongodb://127.0.0.1:27017/auralis";
+const isServerless = Boolean(process.env.VERCEL);
+
+const defaultOrigins = [
+  'http://localhost:5173',
+  'http://localhost:4173',
+  'https://auralis-music-player.vercel.app',
+  ...(process.env.VERCEL_URL ? [`https://${process.env.VERCEL_URL}`] : []),
+  ...(process.env.VERCEL_BRANCH_URL ? [`https://${process.env.VERCEL_BRANCH_URL}`] : []),
+];
+const allowedOrigins = Array.from(
+  new Set([
+    ...defaultOrigins,
+    ...(process.env.ALLOWED_ORIGINS ? process.env.ALLOWED_ORIGINS.split(',').map(o => o.trim()).filter(Boolean) : []),
+  ]),
+);
 
 const app = express();
 app.use(cors({
-  origin: (process.env.ALLOWED_ORIGINS || 'http://localhost:5173,http://localhost:4173').split(',').map(o => o.trim()),
+  origin: allowedOrigins,
   credentials: true,
 }));
 app.use(express.json({ limit: '1mb' }));
@@ -137,7 +152,8 @@ app.get("/api/probe", async (req, res) => {
   res.json(out);
 });
 
-app.get(["/readyz", "/api/readyz"], (req, res) => {
+app.get(["/readyz", "/api/readyz"], wrap(async (req, res) => {
+  await ensureDbConnected();
   const isDbConnected = mongoose.connection.readyState === 1;
   if (isDbConnected) {
     return res.status(200).json({
@@ -153,13 +169,15 @@ app.get(["/readyz", "/api/readyz"], (req, res) => {
     dbMode: dbConnectionMode,
     timestamp: new Date().toISOString(),
   });
-});
+}));
 
 // "?"? Global 55-second request timeout (prevents Vite 502 on slow resolvers) "?
 app.use((req, res, next) => {
-  res.setTimeout(55000, () => {
-    if (!res.headersSent) res.status(504).json({ error: 'Request timed out' });
-  });
+  if (typeof res.setTimeout === 'function') {
+    res.setTimeout(55000, () => {
+      if (!res.headersSent) res.status(504).json({ error: 'Request timed out' });
+    });
+  }
   next();
 });
 
@@ -170,15 +188,25 @@ mongoose.set('bufferTimeoutMS', 3000);
 
 const DB_ROUTES = [
   '/api/bootstrap', '/api/playlists', '/api/tracks', '/api/history',
-  '/api/favorites', '/api/library', '/api/preferences', '/api/excluded', '/api/auth'
+  '/api/favorites', '/api/library', '/api/preferences', '/api/excluded', '/api/auth', '/api/import'
+];
+const OPTIONAL_DB_ROUTES = [
+  '/api/shelves', '/api/events', '/api/search', '/api/youtube/video-match', '/api/video-map'
 ];
 
-app.use((req, res, next) => {
+app.use(wrap(async (req, res, next) => {
   const isPrivateRoute = DB_ROUTES.some(r => req.path.startsWith(r));
   if (isPrivateRoute) {
     res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Vary', 'Authorization, Cookie');
+    await ensureDbConnected();
+  } else if (OPTIONAL_DB_ROUTES.some(r => req.path.startsWith(r))) {
+    await Promise.race([
+      ensureDbConnected(),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
   }
+
   const isConnected = mongoose.connection.readyState === 1;
   if (!isConnected && isPrivateRoute) {
     const isLocal = process.env.NODE_ENV !== 'production';
@@ -188,7 +216,7 @@ app.use((req, res, next) => {
     return res.status(503).json({ error: msg, code: 'DB_NOT_READY' });
   }
   next();
-});
+}));
 
 // ??????????????????????????????????????????????????????????????????????
 //  YouTube audio extraction
@@ -557,6 +585,9 @@ async function ytdlCoreGetAudioUrl(videoId) {
 let YTDLP_CMD = null;
 
 async function resolveYtdlpCommand() {
+  if (isServerless) {
+    throw new Error('yt-dlp binary is not available in serverless runtime');
+  }
   if (YTDLP_CMD) return YTDLP_CMD;
   const candidates = [
     // python -m yt_dlp is confirmed installed on this machine
@@ -2174,32 +2205,29 @@ app.use("/api/{*path}", (_req, res) => res.status(404).json({ error: "Not found"
 // ??????????????????????????????????????????????????????????????????????
 //  Start
 // ??????????????????????????????????????????????????????????????????????
-// Start HTTP immediately so Vite proxy doesn't get ECONNREFUSED
-const server = app.listen(port, () => {
-  console.log(`Auralis API at http://localhost:${port}`);
-  console.log("  YouTube full tracks | iTunes catalog | Malayalam/Tamil/Hindi/English");
-  if (process.env.AURALIS_DISABLE_PREWARM !== '1') {
-    startPrewarmScheduler();
-  }
-});
-// Prevent keep-alive connections from blocking graceful shutdown
-server.keepAliveTimeout = 65000;
-server.headersTimeout   = 66000;
-
-// ── Robust MongoDB Connection with Dev Local Fallback ─────────────────────────
+// ── Robust MongoDB Connection with Serverless Reuse & Dev Local Fallback ──────
 let retryTimer = null;
 let dbConnectionMode = 'disconnected';
 
 async function attemptMongoConnect() {
+  if (mongoose.connection.readyState === 1) {
+    dbConnectionMode = dbConnectionMode === 'local-fallback' ? 'local-fallback' : 'primary';
+    return true;
+  }
+
   const isCloudUri = mongoURI.startsWith('mongodb+srv://') || (!mongoURI.includes('127.0.0.1') && !mongoURI.includes('localhost'));
-  const isDev = process.env.NODE_ENV !== 'production';
+  const isDev = process.env.NODE_ENV !== 'production' && !isServerless;
 
   try {
     console.log(`[MongoDB] Connecting to ${mongoURI.replace(/\/\/.*@/, '//***@')} ...`);
-    await mongoose.connect(mongoURI, { serverSelectionTimeoutMS: 5000 });
+    await mongoose.connect(mongoURI, {
+      serverSelectionTimeoutMS: 5000,
+      maxPoolSize: isServerless ? 5 : 10,
+    });
     dbConnectionMode = 'primary';
     console.log('[MongoDB] Connected successfully');
     if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
+    return true;
   } catch (err) {
     console.error('[MongoDB] Connection failed:', err.message);
     if (err.message.includes('whitelist') || err.message.includes('Could not connect to any servers')) {
@@ -2215,19 +2243,50 @@ async function attemptMongoConnect() {
         dbConnectionMode = 'local-fallback';
         console.log('[MongoDB] Connected to local MongoDB fallback successfully!');
         if (retryTimer) { clearInterval(retryTimer); retryTimer = null; }
-        return;
+        return true;
       } catch (localErr) {
         console.error('[MongoDB] Local fallback failed:', localErr.message);
       }
     }
 
     dbConnectionMode = 'disconnected';
-    if (!retryTimer) {
+    if (!isServerless && !retryTimer) {
       retryTimer = setInterval(attemptMongoConnect, 20000);
     }
+    return false;
   }
 }
 
-attemptMongoConnect();
+async function ensureDbConnected() {
+  if (mongoose.connection.readyState === 1) {
+    if (dbConnectionMode === 'disconnected') dbConnectionMode = 'primary';
+    return true;
+  }
+  if (!global.__auralisMongoosePromise) {
+    global.__auralisMongoosePromise = attemptMongoConnect().finally(() => {
+      if (mongoose.connection.readyState !== 1) {
+        global.__auralisMongoosePromise = null;
+      }
+    });
+  }
+  return global.__auralisMongoosePromise;
+}
+
+if (!isServerless && require.main === module) {
+  // Start HTTP immediately so Vite proxy doesn't get ECONNREFUSED
+  const server = app.listen(port, () => {
+    console.log(`Auralis API at http://localhost:${port}`);
+    console.log("  YouTube full tracks | iTunes catalog | Malayalam/Tamil/Hindi/English");
+    if (process.env.AURALIS_DISABLE_PREWARM !== '1') {
+      startPrewarmScheduler();
+    }
+  });
+  // Prevent keep-alive connections from blocking graceful shutdown
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout   = 66000;
+  void attemptMongoConnect();
+}
+
+module.exports = { app, ensureDbConnected };
 
 

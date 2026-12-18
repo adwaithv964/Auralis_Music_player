@@ -414,10 +414,11 @@ const INDIA_GATEWAY_URL = process.env.SAAVN_GATEWAY_URL || 'https://auralis-musi
  */
 async function fetchJioSaavnJson(targetUrl, timeoutMs = 7500) {
   if (!targetUrl) return null;
-  const isCloud = process.env.NODE_ENV === 'production' || !!process.env.RENDER;
+  const isVercelIndia = Boolean(process.env.VERCEL);
+  const isNonIndiaCloud = !isVercelIndia && (process.env.NODE_ENV === 'production' || !!process.env.RENDER);
 
-  // 1. Try India Gateway first in production/cloud environments
-  if (isCloud && INDIA_GATEWAY_URL) {
+  // 1. Try India Gateway first on overseas cloud environments (e.g. Render)
+  if (isNonIndiaCloud && INDIA_GATEWAY_URL) {
     try {
       const gUrl = `${INDIA_GATEWAY_URL}?url=${encodeURIComponent(targetUrl)}`;
       const resp = await fetch(gUrl, { signal: AbortSignal.timeout(Math.min(6500, timeoutMs)) });
@@ -429,7 +430,7 @@ async function fetchJioSaavnJson(targetUrl, timeoutMs = 7500) {
     } catch (_) {}
   }
 
-  // 2. Direct fetch (standard for localhost development in India & resilient fallback)
+  // 2. Direct fetch (runs natively in Mumbai 'bom1' on Vercel & localhost in India)
   try {
     const resp = await fetch(targetUrl, {
       headers: {
@@ -439,12 +440,27 @@ async function fetchJioSaavnJson(targetUrl, timeoutMs = 7500) {
       },
       signal: AbortSignal.timeout(timeoutMs),
     });
-    if (!resp.ok) return null;
-    const text = await resp.text();
-    return parseJioJson(text);
-  } catch (_) {
-    return null;
+    if (resp.ok) {
+      const text = await resp.text();
+      const parsed = parseJioJson(text);
+      if (parsed) return parsed;
+    }
+  } catch (_) {}
+
+  // 3. Gateway fallback if direct fetch failed from Vercel/local
+  if (!isNonIndiaCloud && INDIA_GATEWAY_URL) {
+    try {
+      const gUrl = `${INDIA_GATEWAY_URL}?url=${encodeURIComponent(targetUrl)}`;
+      const resp = await fetch(gUrl, { signal: AbortSignal.timeout(Math.min(6500, timeoutMs)) });
+      if (resp.ok) {
+        const text = await resp.text();
+        const parsed = parseJioJson(text);
+        if (parsed) return parsed;
+      }
+    } catch (_) {}
   }
+
+  return null;
 }
 
 // ── 8. Search JioSaavn Catalog ──────────────────────────────────────────────

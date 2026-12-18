@@ -69,4 +69,4 @@ UserAuthSchema.set('toJSON', {
   },
 });
 
-module.exports = mongoose.model('UserAuth', UserAuthSchema);
+module.exports = mongoose.models.UserAuth || mongoose.model('UserAuth', UserAuthSchema);

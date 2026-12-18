@@ -50,7 +50,8 @@ async function fetchSaavnQueued(
   { language = 'malayalam', timeoutMs = 7500, allowGatewayFallback = false } = {},
 ) {
   return saavnQueue.enqueue(async () => {
-    const isCloud = process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
+    const isVercelIndia = Boolean(process.env.VERCEL);
+    const isNonIndiaCloud = !isVercelIndia && (process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER));
     const tryGateway = async () => {
       if (!INDIA_GATEWAY_URL) return null;
       try {
@@ -65,7 +66,7 @@ async function fetchSaavnQueued(
       return null;
     };
 
-    if (isCloud) {
+    if (isNonIndiaCloud) {
       const gw = await tryGateway();
       if (gw) return gw;
     }
@@ -94,7 +95,7 @@ async function fetchSaavnQueued(
     const emptySearch =
       allowGatewayFallback &&
       (!directData || (Array.isArray(directData.results) && directData.results.length === 0));
-    if (emptySearch && !isCloud) {
+    if (emptySearch && !isNonIndiaCloud) {
       const gw = await tryGateway();
       if (gw) return gw;
     }

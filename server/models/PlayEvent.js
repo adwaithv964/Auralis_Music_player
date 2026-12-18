@@ -23,4 +23,4 @@ const PlayEventSchema = new mongoose.Schema(
 PlayEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 3600 });
 PlayEventSchema.index({ userId: 1, createdAt: -1 });
 
-module.exports = mongoose.model('PlayEvent', PlayEventSchema);
+module.exports = mongoose.models.PlayEvent || mongoose.model('PlayEvent', PlayEventSchema);

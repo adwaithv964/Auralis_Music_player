@@ -14,4 +14,4 @@ const SearchMissSchema = new mongoose.Schema(
 
 SearchMissSchema.index({ normalizedQuery: 1, language: 1 }, { unique: true });
 
-module.exports = mongoose.model('SearchMiss', SearchMissSchema);
+module.exports = mongoose.models.SearchMiss || mongoose.model('SearchMiss', SearchMissSchema);

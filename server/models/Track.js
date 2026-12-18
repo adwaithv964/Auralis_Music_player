@@ -21,4 +21,4 @@ const TrackSchema = new mongoose.Schema({
   imported: { type: Boolean, default: false }
 });
 
-module.exports = mongoose.model("Track", TrackSchema);
+module.exports = mongoose.models.Track || mongoose.model("Track", TrackSchema);

@@ -21,4 +21,4 @@ const TrackStatSchema = new mongoose.Schema(
 
 TrackStatSchema.index({ language: 1, recent72hPlays: -1 });
 
-module.exports = mongoose.model('TrackStat', TrackStatSchema);
+module.exports = mongoose.models.TrackStat || mongoose.model('TrackStat', TrackStatSchema);

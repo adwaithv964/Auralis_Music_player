@@ -4,6 +4,11 @@
   "buildCommand": "npm run build",
   "outputDirectory": "client/dist",
   "regions": ["bom1"],
+  "functions": {
+    "api/*.js": {
+      "includeFiles": "server/data/**"
+    }
+  },
   "headers": [
     {
       "source": "/index.html",
@@ -39,11 +44,11 @@
   "rewrites": [
     {
       "source": "/healthz",
-      "destination": "https://auralis-music-player-ta1r.onrender.com/healthz"
+      "destination": "/api/index?__path=/healthz"
     },
     {
       "source": "/readyz",
-      "destination": "https://auralis-music-player-ta1r.onrender.com/readyz"
+      "destination": "/api/index?__path=/readyz"
     },
     {
       "source": "/api/saavn-india-gateway",
@@ -51,7 +56,7 @@
     },
     {
       "source": "/api/:path*",
-      "destination": "https://auralis-music-player-ta1r.onrender.com/api/:path*"
+      "destination": "/api/index?__path=/api/:path*"
     }
   ]
 }
