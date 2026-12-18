@@ -19,6 +19,24 @@ const LS_KEYS = [
   SESSION_OWNER_LS_KEY,
 ];
 
+async function parseAuthJson(
+  res: Response,
+  fallbackMsg: string,
+): Promise<{ accessToken: string; user: AuthUser }> {
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    if (res.status >= 500 || res.status === 404) {
+      throw new Error(`Backend service unavailable (${res.status}). Check server deployment or try again shortly.`);
+    }
+    throw new Error(`${fallbackMsg} (${res.status})`);
+  }
+  const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
+  if (!res.ok || !data.user || !data.accessToken) {
+    throw new Error(data.error || fallbackMsg);
+  }
+  return { accessToken: data.accessToken, user: data.user };
+}
+
 function isEngineTestMode(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -272,10 +290,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, email, password }),
       });
-      const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
-      if (!res.ok || !data.user || !data.accessToken) {
-        throw new Error(data.error || 'Registration failed');
-      }
+      const data = await parseAuthJson(res, 'Registration failed');
       if (authSeqRef.current !== seq) return data.user;
       refreshAttempted.current = true;
       const prevId = currentUserRef.current?.id ?? null;
@@ -301,10 +316,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),
       });
-      const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
-      if (!res.ok || !data.user || !data.accessToken) {
-        throw new Error(data.error || 'Login failed');
-      }
+      const data = await parseAuthJson(res, 'Login failed');
       if (authSeqRef.current !== seq) return data.user;
       refreshAttempted.current = true;
       const prevId = currentUserRef.current?.id ?? null;

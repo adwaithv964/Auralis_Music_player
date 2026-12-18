@@ -773,11 +773,14 @@ function startPrewarmScheduler() {
   setTimeout(() => {
     void prewarmAllLanguages();
   }, 1500);
-  prewarmTimer = setInterval(() => {
-    void prewarmAllLanguages();
-  }, 14 * 60 * 1000);
-  if (typeof prewarmTimer.unref === 'function') {
-    prewarmTimer.unref();
+  // Keep free-tier instances idle-friendly: only run a periodic 14-min keep-warm timer if explicitly opted in
+  if (process.env.AURALIS_ENABLE_PERIODIC_PREWARM === '1') {
+    prewarmTimer = setInterval(() => {
+      void prewarmAllLanguages();
+    }, 14 * 60 * 1000);
+    if (typeof prewarmTimer.unref === 'function') {
+      prewarmTimer.unref();
+    }
   }
 }
 
