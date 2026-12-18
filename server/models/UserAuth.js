@@ -56,6 +56,31 @@ const UserAuthSchema = new mongoose.Schema(
       default: [],
       select:  false,
     },
+    // Additive account-recovery fields (100% free verification without paid services)
+    securityQuestion: {
+      type:      String,
+      default:   '',
+      trim:      true,
+      maxlength: 200,
+    },
+    securityAnswerHash: {
+      type:    String,
+      default: '',
+      select:  false,
+    },
+    recoveryCodeHash: {
+      type:    String,
+      default: '',
+      select:  false,
+    },
+    recoveryUpdatedAt: {
+      type:    Date,
+      default: null,
+    },
+    passwordChangedAt: {
+      type:    Date,
+      default: null,
+    },
   },
   { timestamps: true }
 );
@@ -65,6 +90,8 @@ UserAuthSchema.set('toJSON', {
   transform(_doc, ret) {
     delete ret.passwordHash;
     delete ret.refreshTokens;
+    delete ret.securityAnswerHash;
+    delete ret.recoveryCodeHash;
     return ret;
   },
 });

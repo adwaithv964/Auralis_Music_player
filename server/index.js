@@ -81,6 +81,13 @@ const {
 const jwt        = require('jsonwebtoken');
 const bcrypt     = require('bcryptjs');
 const cookieParser = require('cookie-parser');
+const { getAuthConfig } = require('./config/authConfig');
+const { validateSecurityQuestionSetup } = require('./validators/authResetValidator');
+const { createEmailService } = require('./services/emailService');
+const { createAuthResetRepository } = require('./repositories/authResetRepository');
+const { createPasswordResetService } = require('./services/passwordResetService');
+const { createAuthResetController } = require('./controllers/authResetController');
+const { createAuthResetRouter } = require('./routes/authResetRoutes');
 
 // ── JWT secrets ────────────────────────────────────────────────────────────
 const ACCESS_SECRET  = process.env.JWT_ACCESS_SECRET  || process.env.SESSION_SECRET || 'auralis-access-change-me';
@@ -986,7 +993,7 @@ function clearRefreshCookie(res) {
 
 // POST /api/auth/register
 app.post('/api/auth/register', wrap(async (req, res) => {
-  const { username, email, password } = req.body;
+  const { username, email, password, securityQuestion, securityAnswer } = req.body;
 
   // Validation
   if (!username || !email || !password) {
@@ -995,20 +1002,44 @@ app.post('/api/auth/register', wrap(async (req, res) => {
   if (typeof password !== 'string' || password.length < 8) {
     return res.status(400).json({ error: 'Password must be at least 8 characters' });
   }
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
     return res.status(400).json({ error: 'Invalid email address' });
   }
 
+  let savedQuestion = '';
+  let securityAnswerHash = '';
+  const hasQuestionInput =
+    (typeof securityQuestion === 'string' && securityQuestion.trim().length > 0) ||
+    (typeof securityAnswer === 'string' && securityAnswer.trim().length > 0);
+  if (hasQuestionInput) {
+    const sqCheck = validateSecurityQuestionSetup(securityQuestion, securityAnswer);
+    if (!sqCheck.ok) {
+      return res.status(400).json({ error: sqCheck.error });
+    }
+    savedQuestion = sqCheck.value.question;
+    securityAnswerHash = await bcrypt.hash(sqCheck.value.normalizedAnswer, 12);
+  }
+
   // Check uniqueness
-  const existing = await UserAuth.findOne({ $or: [{ email: email.toLowerCase() }, { username }] });
+  const existing = await UserAuth.findOne({ $or: [{ email: normalizedEmail }, { username: String(username).trim() }] });
   if (existing) {
-    const field = existing.email === email.toLowerCase() ? 'email' : 'username';
+    const field = existing.email === normalizedEmail ? 'email' : 'username';
     return res.status(409).json({ error: `This ${field} is already taken` });
   }
 
-  // Hash password (salt rounds 12)
+  // Hash password (salt rounds 12) + generate one-time backup recovery code
   const passwordHash = await bcrypt.hash(password, 12);
-  const auth = await new UserAuth({ username, email: email.toLowerCase(), passwordHash }).save();
+  const initialRecovery = await passwordResetService.createInitialRecoveryRecord();
+  const auth = await new UserAuth({
+    username: String(username).trim(),
+    email: normalizedEmail,
+    passwordHash,
+    securityQuestion: savedQuestion,
+    securityAnswerHash,
+    recoveryCodeHash: initialRecovery.recoveryCodeHash,
+    recoveryUpdatedAt: new Date(),
+  }).save();
 
   // Issue tokens
   const accessToken  = signAccessToken(auth._id, auth.role);
@@ -1020,6 +1051,7 @@ app.post('/api/auth/register', wrap(async (req, res) => {
   setRefreshCookie(res, refreshToken);
   res.status(201).json({
     accessToken,
+    recoveryCode: initialRecovery.recoveryCode,
     user: { id: auth._id, username: auth.username, email: auth.email, role: auth.role },
   });
 }));
@@ -1031,7 +1063,8 @@ app.post('/api/auth/login', wrap(async (req, res) => {
     return res.status(400).json({ error: 'email and password are required' });
   }
 
-  const auth = await UserAuth.findOne({ email: email.toLowerCase() }).select('+passwordHash +refreshTokens');
+  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+  const auth = await UserAuth.findOne({ email: normalizedEmail }).select('+passwordHash +refreshTokens');
   if (!auth) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
@@ -1131,6 +1164,31 @@ app.get('/api/auth/me', requireAuth, wrap(async (req, res) => {
   if (!auth) return res.status(404).json({ error: 'User not found' });
   res.json({ user: auth }); // passwordHash and refreshTokens are stripped by toJSON transform
 }));
+
+// ── Password Reset & Account Recovery (/api/auth/password-reset/*, /api/auth/security/*) ──
+const authCfg = getAuthConfig();
+const emailService = createEmailService({ configProvider: getAuthConfig });
+const authResetRepo = createAuthResetRepository();
+const passwordResetService = createPasswordResetService({
+  userRepo: authResetRepo.userRepo,
+  challengeRepo: authResetRepo.challengeRepo,
+  rateLimitRepo: authResetRepo.rateLimitRepo,
+  emailService,
+  resetSecret: authCfg.resetSecret,
+});
+const authResetController = createAuthResetController({
+  passwordResetService,
+  clearRefreshCookie,
+  rotateSessionAfterPasswordChange: async (res, user) => {
+    const newAccessToken = signAccessToken(user.id, user.role);
+    const newRefreshToken = signRefreshToken(user.id);
+    const hashedRT = await bcrypt.hash(newRefreshToken, 10);
+    await UserAuth.findByIdAndUpdate(user.id, { $set: { refreshTokens: [hashedRT] } });
+    setRefreshCookie(res, newRefreshToken);
+    return { accessToken: newAccessToken, user };
+  },
+});
+app.use('/api/auth', createAuthResetRouter({ controller: authResetController, requireAuth }));
 
 // ══════════════════════════════════════════════════════════════════════════════
 

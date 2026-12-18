@@ -1,5 +1,7 @@
+import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/useAuth';
 import { MASTER_PROFILES } from '../engine/presets';
+import { api } from '../services/api';
 import {
   useSettingsStore,
   useUiStore,
@@ -52,9 +54,133 @@ const PANEL_OPTIONS: { id: DefaultRightPanelMode; label: string }[] = [
 ];
 
 export function SettingsPage() {
-  const { currentUser, logout } = useAuth();
+  const { currentUser, logout, applySessionUpdate } = useAuth();
   const navigate = useUiStore((s) => s.navigate);
   const showToast = useUiStore((s) => s.showToast);
+
+  const [secStatus, setSecStatus] = useState<{
+    hasSecurityQuestion: boolean;
+    securityQuestion: string;
+    hasRecoveryCode: boolean;
+  } | null>(null);
+  const [secPanel, setSecPanel] = useState<'none' | 'question' | 'code' | 'password'>('none');
+  const [secCurrentPw, setSecCurrentPw] = useState('');
+  const [secQuestion, setSecQuestion] = useState('What was the name of your first favorite song or album?');
+  const [secAnswer, setSecAnswer] = useState('');
+  const [secNewPw, setSecNewPw] = useState('');
+  const [secConfirmPw, setSecConfirmPw] = useState('');
+  const [generatedCode, setGeneratedCode] = useState<string | null>(null);
+  const [secBusy, setSecBusy] = useState(false);
+  const [secError, setSecError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    let active = true;
+    void api
+      .getSecurityStatus()
+      .then((status) => {
+        if (!active) return;
+        setSecStatus(status);
+        if (status.securityQuestion) {
+          setSecQuestion(status.securityQuestion);
+        }
+      })
+      .catch(() => {
+        // non-fatal when offline
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser]);
+
+  const openSecPanel = (panel: 'question' | 'code' | 'password') => {
+    setSecPanel((prev) => (prev === panel ? 'none' : panel));
+    setSecCurrentPw('');
+    setSecAnswer('');
+    setSecNewPw('');
+    setSecConfirmPw('');
+    setGeneratedCode(null);
+    setSecError(null);
+  };
+
+  const handleSaveQuestion = async (e: FormEvent) => {
+    e.preventDefault();
+    setSecError(null);
+    setSecBusy(true);
+    try {
+      const res = await api.setupSecurityQuestion({
+        currentPassword: secCurrentPw,
+        question: secQuestion,
+        answer: secAnswer,
+      });
+      setSecStatus((prev) => ({
+        hasSecurityQuestion: res.hasSecurityQuestion,
+        securityQuestion: res.securityQuestion,
+        hasRecoveryCode: prev?.hasRecoveryCode ?? false,
+      }));
+      setSecPanel('none');
+      setSecCurrentPw('');
+      setSecAnswer('');
+      showToast('Security question updated');
+    } catch (err) {
+      setSecError((err as Error).message || 'Failed to update security question');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleGenerateCode = async (e: FormEvent) => {
+    e.preventDefault();
+    setSecError(null);
+    setSecBusy(true);
+    try {
+      const res = await api.generateRecoveryCode(secCurrentPw);
+      setGeneratedCode(res.recoveryCode);
+      setSecStatus((prev) => ({
+        hasSecurityQuestion: prev?.hasSecurityQuestion ?? false,
+        securityQuestion: prev?.securityQuestion ?? '',
+        hasRecoveryCode: true,
+      }));
+      setSecCurrentPw('');
+      showToast('New backup recovery code generated');
+    } catch (err) {
+      setSecError((err as Error).message || 'Failed to generate recovery code');
+    } finally {
+      setSecBusy(false);
+    }
+  };
+
+  const handleChangePassword = async (e: FormEvent) => {
+    e.preventDefault();
+    setSecError(null);
+    if (secNewPw.length < 8) {
+      setSecError('New password must be at least 8 characters');
+      return;
+    }
+    if (secNewPw !== secConfirmPw) {
+      setSecError('Passwords do not match');
+      return;
+    }
+    setSecBusy(true);
+    try {
+      const res = await api.changePassword({
+        currentPassword: secCurrentPw,
+        newPassword: secNewPw,
+      });
+      if (res.accessToken && res.user) {
+        applySessionUpdate(res.accessToken, res.user);
+      }
+      setSecPanel('none');
+      setSecCurrentPw('');
+      setSecNewPw('');
+      setSecConfirmPw('');
+      showToast('Password changed and other sessions signed out');
+    } catch (err) {
+      setSecError((err as Error).message || 'Failed to change password');
+    } finally {
+      setSecBusy(false);
+    }
+  };
 
   const theme = useSettingsStore((s) => s.theme);
   const accentMode = useSettingsStore((s) => s.accentMode);
@@ -409,6 +535,235 @@ export function SettingsPage() {
               <kbd className={styles.kbd}>F</kbd>
             </div>
           </div>
+        </section>
+
+        {/* Account Security & Recovery */}
+        <section className={styles.settingsCard} aria-label="Account security and recovery">
+          <h2 className={styles.settingsCardTitle}>Account Security &amp; Recovery</h2>
+
+          <div className={styles.settingRow}>
+            <div>
+              <div>Security question</div>
+              <div className={styles.quickSub}>
+                {secStatus?.hasSecurityQuestion
+                  ? secStatus.securityQuestion
+                  : 'Not configured yet'}
+              </div>
+            </div>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => openSecPanel('question')}
+            >
+              {secStatus?.hasSecurityQuestion ? 'Update' : 'Set up'}
+            </button>
+          </div>
+
+          {secPanel === 'question' && (
+            <form
+              onSubmit={(e) => void handleSaveQuestion(e)}
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <label htmlFor="sec-q-current-pw" className={styles.quickSub}>
+                Current password
+              </label>
+              <input
+                id="sec-q-current-pw"
+                type="password"
+                required
+                className={styles.sortSelect}
+                style={{ minHeight: 44, padding: '0 12px' }}
+                value={secCurrentPw}
+                onChange={(e) => setSecCurrentPw(e.target.value)}
+                autoComplete="current-password"
+              />
+              <label htmlFor="sec-q-text" className={styles.quickSub}>
+                Security question
+              </label>
+              <input
+                id="sec-q-text"
+                type="text"
+                required
+                minLength={5}
+                maxLength={200}
+                className={styles.sortSelect}
+                style={{ minHeight: 44, padding: '0 12px' }}
+                value={secQuestion}
+                onChange={(e) => setSecQuestion(e.target.value)}
+              />
+              <label htmlFor="sec-q-answer" className={styles.quickSub}>
+                Answer
+              </label>
+              <input
+                id="sec-q-answer"
+                type="text"
+                required
+                minLength={3}
+                maxLength={120}
+                className={styles.sortSelect}
+                style={{ minHeight: 44, padding: '0 12px' }}
+                value={secAnswer}
+                onChange={(e) => setSecAnswer(e.target.value)}
+              />
+              {secError && (
+                <div role="alert" style={{ color: 'var(--danger, #D96B5E)', fontSize: 13 }}>
+                  {secError}
+                </div>
+              )}
+              <button type="submit" className={styles.chipActive} style={{ minHeight: 44, borderRadius: 999, border: 'none', fontWeight: 700, cursor: 'pointer' }} disabled={secBusy}>
+                {secBusy ? 'Saving...' : 'Save security question'}
+              </button>
+            </form>
+          )}
+
+          <div className={styles.settingRow}>
+            <div>
+              <div>Backup recovery code</div>
+              <div className={styles.quickSub}>
+                {secStatus?.hasRecoveryCode ? 'Active single-use code on file' : 'Not generated yet'}
+              </div>
+            </div>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => openSecPanel('code')}
+            >
+              {secStatus?.hasRecoveryCode ? 'Rotate code' : 'Generate code'}
+            </button>
+          </div>
+
+          {secPanel === 'code' && (
+            <form
+              onSubmit={(e) => void handleGenerateCode(e)}
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              {generatedCode ? (
+                <>
+                  <div className={styles.quickSub}>
+                    Save this single-use code now. It will not be shown again:
+                  </div>
+                  <div
+                    data-testid="settings-generated-recovery-code"
+                    style={{
+                      padding: '12px 14px',
+                      borderRadius: 8,
+                      border: '1px solid var(--border-strong)',
+                      background: 'var(--bg-base)',
+                      fontFamily: 'monospace',
+                      fontWeight: 700,
+                      textAlign: 'center',
+                      color: 'var(--accent)',
+                      userSelect: 'all',
+                    }}
+                  >
+                    {generatedCode}
+                  </div>
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(generatedCode);
+                      showToast('Recovery code copied');
+                    }}
+                  >
+                    Copy recovery code
+                  </button>
+                </>
+              ) : (
+                <>
+                  <label htmlFor="sec-code-pw" className={styles.quickSub}>
+                    Confirm current password to generate a new recovery code
+                  </label>
+                  <input
+                    id="sec-code-pw"
+                    type="password"
+                    required
+                    className={styles.sortSelect}
+                    style={{ minHeight: 44, padding: '0 12px' }}
+                    value={secCurrentPw}
+                    onChange={(e) => setSecCurrentPw(e.target.value)}
+                    autoComplete="current-password"
+                  />
+                  {secError && (
+                    <div role="alert" style={{ color: 'var(--danger, #D96B5E)', fontSize: 13 }}>
+                      {secError}
+                    </div>
+                  )}
+                  <button type="submit" className={styles.chipActive} style={{ minHeight: 44, borderRadius: 999, border: 'none', fontWeight: 700, cursor: 'pointer' }} disabled={secBusy}>
+                    {secBusy ? 'Generating...' : 'Generate new recovery code'}
+                  </button>
+                </>
+              )}
+            </form>
+          )}
+
+          <div className={styles.settingRow}>
+            <span>Account password</span>
+            <button
+              type="button"
+              className={styles.secondaryBtn}
+              onClick={() => openSecPanel('password')}
+            >
+              Change password
+            </button>
+          </div>
+
+          {secPanel === 'password' && (
+            <form
+              onSubmit={(e) => void handleChangePassword(e)}
+              style={{ display: 'flex', flexDirection: 'column', gap: 10 }}
+            >
+              <label htmlFor="sec-pw-current" className={styles.quickSub}>
+                Current password
+              </label>
+              <input
+                id="sec-pw-current"
+                type="password"
+                required
+                className={styles.sortSelect}
+                style={{ minHeight: 44, padding: '0 12px' }}
+                value={secCurrentPw}
+                onChange={(e) => setSecCurrentPw(e.target.value)}
+                autoComplete="current-password"
+              />
+              <label htmlFor="sec-pw-new" className={styles.quickSub}>
+                New password (minimum 8 characters)
+              </label>
+              <input
+                id="sec-pw-new"
+                type="password"
+                required
+                minLength={8}
+                className={styles.sortSelect}
+                style={{ minHeight: 44, padding: '0 12px' }}
+                value={secNewPw}
+                onChange={(e) => setSecNewPw(e.target.value)}
+                autoComplete="new-password"
+              />
+              <label htmlFor="sec-pw-confirm" className={styles.quickSub}>
+                Confirm new password
+              </label>
+              <input
+                id="sec-pw-confirm"
+                type="password"
+                required
+                minLength={8}
+                className={styles.sortSelect}
+                style={{ minHeight: 44, padding: '0 12px' }}
+                value={secConfirmPw}
+                onChange={(e) => setSecConfirmPw(e.target.value)}
+                autoComplete="new-password"
+              />
+              {secError && (
+                <div role="alert" style={{ color: 'var(--danger, #D96B5E)', fontSize: 13 }}>
+                  {secError}
+                </div>
+              )}
+              <button type="submit" className={styles.chipActive} style={{ minHeight: 44, borderRadius: 999, border: 'none', fontWeight: 700, cursor: 'pointer' }} disabled={secBusy}>
+                {secBusy ? 'Updating...' : 'Update password'}
+              </button>
+            </form>
+          )}
         </section>
 
         {/* Account & About */}

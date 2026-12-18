@@ -297,4 +297,96 @@ export const api = {
     }
     return PlaylistImportCommitResponseSchema.parse(raw);
   },
+
+  async getSecurityStatus(): Promise<{
+    hasSecurityQuestion: boolean;
+    securityQuestion: string;
+    hasRecoveryCode: boolean;
+    recoveryUpdatedAt: string | null;
+    passwordChangedAt: string | null;
+  }> {
+    const res = await authFetch('/api/auth/security');
+    const raw = (await res.json()) as {
+      hasSecurityQuestion?: boolean;
+      securityQuestion?: string;
+      hasRecoveryCode?: boolean;
+      recoveryUpdatedAt?: string | null;
+      passwordChangedAt?: string | null;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(raw.error || `Failed to load security status (${res.status})`);
+    }
+    return {
+      hasSecurityQuestion: Boolean(raw.hasSecurityQuestion),
+      securityQuestion: raw.securityQuestion || '',
+      hasRecoveryCode: Boolean(raw.hasRecoveryCode),
+      recoveryUpdatedAt: raw.recoveryUpdatedAt ?? null,
+      passwordChangedAt: raw.passwordChangedAt ?? null,
+    };
+  },
+
+  async setupSecurityQuestion(payload: {
+    currentPassword: string;
+    question: string;
+    answer: string;
+  }): Promise<{ ok: boolean; hasSecurityQuestion: boolean; securityQuestion: string }> {
+    const res = await authFetch('/api/auth/security/question', {
+      method: 'PUT',
+      json: payload,
+    });
+    const raw = (await res.json()) as {
+      ok?: boolean;
+      hasSecurityQuestion?: boolean;
+      securityQuestion?: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(raw.error || `Failed to save security question (${res.status})`);
+    }
+    return {
+      ok: Boolean(raw.ok),
+      hasSecurityQuestion: Boolean(raw.hasSecurityQuestion),
+      securityQuestion: raw.securityQuestion || '',
+    };
+  },
+
+  async generateRecoveryCode(currentPassword: string): Promise<{
+    ok: boolean;
+    recoveryCode: string;
+  }> {
+    const res = await authFetch('/api/auth/security/recovery-code', {
+      method: 'POST',
+      json: { currentPassword },
+    });
+    const raw = (await res.json()) as { ok?: boolean; recoveryCode?: string; error?: string };
+    if (!res.ok || !raw.recoveryCode) {
+      throw new Error(raw.error || `Failed to generate recovery code (${res.status})`);
+    }
+    return { ok: Boolean(raw.ok), recoveryCode: raw.recoveryCode };
+  },
+
+  async changePassword(payload: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<{
+    ok: boolean;
+    accessToken?: string;
+    user?: { id: string; username: string; email: string; role?: string };
+  }> {
+    const res = await authFetch('/api/auth/security/change-password', {
+      method: 'POST',
+      json: payload,
+    });
+    const raw = (await res.json()) as {
+      ok?: boolean;
+      accessToken?: string;
+      user?: { id: string; username: string; email: string; role?: string };
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(raw.error || `Failed to change password (${res.status})`);
+    }
+    return { ok: Boolean(raw.ok), accessToken: raw.accessToken, user: raw.user };
+  },
 };

@@ -9,7 +9,7 @@ import {
 import { setApiToken } from '../services/api';
 import { connectivity } from '../services/connectivity';
 import { flushPlayEvents } from '../services/events';
-import { AuthContext, type AuthUser } from './authContextDef';
+import { AuthContext, type AuthUser, type RegisterRecoveryInput } from './authContextDef';
 
 const LS_KEYS = [
   'auralis:lastTrack',
@@ -22,7 +22,7 @@ const LS_KEYS = [
 async function parseAuthJson(
   res: Response,
   fallbackMsg: string,
-): Promise<{ accessToken: string; user: AuthUser }> {
+): Promise<{ accessToken: string; user: AuthUser; recoveryCode?: string }> {
   const ct = res.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
     if (res.status >= 500 || res.status === 404) {
@@ -30,11 +30,16 @@ async function parseAuthJson(
     }
     throw new Error(`${fallbackMsg} (${res.status})`);
   }
-  const data = (await res.json()) as { accessToken?: string; user?: AuthUser; error?: string };
+  const data = (await res.json()) as {
+    accessToken?: string;
+    user?: AuthUser;
+    recoveryCode?: string;
+    error?: string;
+  };
   if (!res.ok || !data.user || !data.accessToken) {
     throw new Error(data.error || fallbackMsg);
   }
-  return { accessToken: data.accessToken, user: data.user };
+  return { accessToken: data.accessToken, user: data.user, recoveryCode: data.recoveryCode };
 }
 
 function isEngineTestMode(): boolean {
@@ -62,6 +67,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
   const [accessToken, setAccessToken] = useState<string | null>(null);
   const [authLoading, setAuthLoading] = useState(hasSessionHint);
+  const [pendingRecoveryCode, setPendingRecoveryCode] = useState<string | null>(null);
+
+  const dismissPendingRecoveryCode = useCallback(() => {
+    setPendingRecoveryCode(null);
+  }, []);
 
   const refreshAttempted = useRef(false);
   const refreshPromiseRef = useRef<Promise<string> | null>(null);
@@ -94,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setApiToken(null, null, null, null);
     resetClientStoresForIdentity(null, { resetRoute: true });
     currentUserRef.current = null;
+    setPendingRecoveryCode(null);
     setAccessToken(null);
     setCurrentUser(null);
   }, []);
@@ -282,13 +293,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [logout, refreshToken]);
 
   const register = useCallback(
-    async (username: string, email: string, password: string) => {
+    async (
+      username: string,
+      email: string,
+      password: string,
+      recovery?: RegisterRecoveryInput,
+    ) => {
       const seq = ++authSeqRef.current;
+      const payload: Record<string, string> = { username, email, password };
+      if (recovery?.securityQuestion && recovery?.securityAnswer) {
+        payload.securityQuestion = recovery.securityQuestion;
+        payload.securityAnswer = recovery.securityAnswer;
+      }
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email, password }),
+        body: JSON.stringify(payload),
       });
       const data = await parseAuthJson(res, 'Registration failed');
       if (authSeqRef.current !== seq) return data.user;
@@ -300,9 +321,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       publishSessionOwner(data.user.id);
       pendingRemoteOwnerRef.current = undefined;
       currentUserRef.current = data.user;
+      setPendingRecoveryCode(data.recoveryCode ?? null);
       setAccessToken(data.accessToken);
       setCurrentUser(data.user);
       return data.user;
+    },
+    [logout, refreshToken],
+  );
+
+  const applySessionUpdate = useCallback(
+    (nextToken: string, user: AuthUser) => {
+      setApiToken(nextToken, refreshToken, logout, user.id);
+      currentUserRef.current = user;
+      setAccessToken(nextToken);
+      setCurrentUser(user);
     },
     [logout, refreshToken],
   );
@@ -335,7 +367,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ currentUser, accessToken, authLoading, login, register, logout, refreshToken }}
+      value={{
+        currentUser,
+        accessToken,
+        authLoading,
+        pendingRecoveryCode,
+        dismissPendingRecoveryCode,
+        applySessionUpdate,
+        login,
+        register,
+        logout,
+        refreshToken,
+      }}
     >
       {children}
     </AuthContext.Provider>
