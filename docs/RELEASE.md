@@ -110,3 +110,9 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 - Run an unattended 60–120 minute playback soak and live `devicechange`/Slow 4G pass on `https://auralis-music-player.vercel.app` once deployed.
 - Remove legacy root files (`app.js`, `server.js`, `index.html`, `styles.css`, `1781*-player-script.js`) and untracked local kit archives in a follow-up cleanup release after verifying nothing external references them.
 - In a future contract release once old SW clients have rotated, optionally prune deprecated `localStorage` keys (`auralis:dsp_settings`, `auralis:eq_settings`, `auralis:custom_eq_presets`, `auralis:settings_v2`).
+
+## 8. Google Cloud Run Backend Deployment (Alternative / Failover to Render)
+- **Files:** [Dockerfile](file:///c:/Projects/Music_Player/Dockerfile) (`node:20-slim` + `python3` + `yt-dlp`, port `8080`, non-root `node` user) and [.dockerignore](file:///c:/Projects/Music_Player/.dockerignore).
+- **Free Tier Region:** Deploy only to `us-central1` (or `us-west1` / `us-east1`) with `--min-instances=0` (and no UptimeRobot pinging) to stay within Google Cloud Run Always Free limits.
+- **Required Runtime Env Vars:** `NODE_ENV=production`, `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET`, `YOUTUBE_API_KEY`, `ALLOWED_ORIGINS=https://auralis-music-player.vercel.app`.
+- **Cutover:** Once live and `/api/health` returns `200`, update the 3 rewrite destinations in [vercel.json](file:///c:/Projects/Music_Player/vercel.json) (`/healthz`, `/readyz`, `/api/:path*`), update [youtube-video-match.js](file:///c:/Projects/Music_Player/api/youtube-video-match.js) (`AURALIS_BACKEND_URL`), and deploy Vercel.
