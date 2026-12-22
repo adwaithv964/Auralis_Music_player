@@ -80,6 +80,7 @@ export function NowPlayingOverlay() {
   const userLane = useQueueStore((s) => s.userLane);
   const autoLane = useQueueStore((s) => s.autoLane);
   const activeIndex = useQueueStore((s) => s.activeIndex);
+  const playQueuedTrack = useQueueStore((s) => s.playQueuedTrack);
   const favorites = useLibraryStore((s) => s.favorites);
   const activeProfile = useSettingsStore((s) => s.dsp.activeProfile);
 
@@ -462,7 +463,14 @@ export function NowPlayingOverlay() {
               <button
                 key={`${t.id}-m-${idx}`}
                 type="button"
-                onClick={() => void auralisEngine.playTrack(t)}
+                onClick={() => {
+                  if (idx < userLane.length) {
+                    playQueuedTrack(t, 'user', idx);
+                  } else {
+                    playQueuedTrack(t, 'auto', activeIndex + 1 + (idx - userLane.length));
+                  }
+                  void auralisEngine.playTrack(t);
+                }}
                 style={{
                   display: 'flex',
                   alignItems: 'center',

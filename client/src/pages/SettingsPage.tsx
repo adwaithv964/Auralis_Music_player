@@ -4,6 +4,7 @@ import { useAuth } from '../context/useAuth';
 import { MASTER_PROFILES } from '../engine/presets';
 import { api } from '../services/api';
 import {
+  useQueueStore,
   useSettingsStore,
   useUiStore,
   type AccentMode,
@@ -194,6 +195,7 @@ export function SettingsPage() {
   const historyPaused = useSettingsStore((s) => s.historyPaused);
   const crossfadeSec = useSettingsStore((s) => s.crossfadeSec);
   const gapless = useSettingsStore((s) => s.gapless);
+  const includeAltVersionsInQueue = useSettingsStore((s) => s.includeAltVersionsInQueue);
   const rememberAlbumPreset = useSettingsStore((s) => s.rememberAlbumPreset);
   const defaultPresetId = useSettingsStore((s) => s.defaultPresetId);
   const sleepTimer = useSettingsStore((s) => s.sleepTimer);
@@ -428,6 +430,27 @@ export function SettingsPage() {
               onClick={() => updateSettings({ gapless: !gapless })}
             >
               {gapless ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className={styles.settingRow}>
+            <div>
+              <div>Allow alternate versions in auto-queue</div>
+              <div className={styles.quickSub}>
+                Include covers, mashups, and alternate versions of the same song in Next from list
+              </div>
+            </div>
+            <button
+              type="button"
+              className={`${styles.chip} ${includeAltVersionsInQueue ? styles.chipActive : ''}`}
+              aria-pressed={includeAltVersionsInQueue}
+              onClick={() => {
+                const next = !includeAltVersionsInQueue;
+                updateSettings({ includeAltVersionsInQueue: next });
+                useQueueStore.getState().setIncludeAltVersions(next);
+              }}
+            >
+              {includeAltVersionsInQueue ? 'On' : 'Off'}
             </button>
           </div>
 

@@ -366,6 +366,7 @@ export const PreferencesSchema = z.object({
   normalize: z.boolean().default(true),
   private: z.boolean().default(false),
   historyPaused: z.boolean().default(false),
+  includeAltVersionsInQueue: z.boolean().default(false),
   reducedMotion: z.boolean().default(false),
   compact: z.boolean().default(false),
   volume: z.number().min(0).max(100).default(62),

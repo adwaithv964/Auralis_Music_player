@@ -5,6 +5,7 @@ import { musicProvider } from '../providers/jiosaavn';
 import type { ShelvesResponse, Track, TrendingResponse } from '../providers/schemas';
 import {
   clearUserRecommendationData,
+  getCachedShuffleProfileSync,
   recordLikeSignal,
 } from '../recs/listenTracker';
 import { devRecLog, resolveRecUserId } from '../recs/identity';
@@ -13,11 +14,12 @@ import {
   computePickedForYou,
   hideTrackFromRecommendations,
 } from '../recs/recsService';
+import { buildTasteShuffleSignals, rankTracksByTaste } from '../recs/tasteShuffle';
 import type { PickedForYouResult } from '../recs/types';
 import { api, getApiSessionEpoch } from '../services/api';
 import { trackPlayEvent } from '../services/events';
 import { useLibraryStore } from './libraryStore';
-import { useQueueStore } from './queueStore';
+import { registerQueueTasteSignalsProvider, useQueueStore } from './queueStore';
 import { useSettingsStore } from './settingsStore';
 
 export type AppPage =
@@ -186,6 +188,29 @@ let moodAbortController: AbortController | null = null;
 let pickedAbortController: AbortController | null = null;
 let moodRequestSeq = 0;
 let pickedRequestSeq = 0;
+
+function buildLiveTasteShuffleSignals() {
+  const lib = useLibraryStore.getState();
+  const settings = useSettingsStore.getState();
+  const queue = useQueueStore.getState();
+  const userId = resolveRecUserId();
+  return buildTasteShuffleSignals({
+    likedSongs: lib.likedSongs,
+    playlists: lib.playlists,
+    playHistory: lib.playHistory,
+    excludedIds: lib.excludedIds,
+    musicLanguages: settings.musicLanguages,
+    profile: getCachedShuffleProfileSync(userId),
+    recentArtists: queue.recentArtists,
+  });
+}
+
+registerQueueTasteSignalsProvider(buildLiveTasteShuffleSignals);
+useSettingsStore.subscribe((state) => {
+  if (useQueueStore.getState().includeAltVersions !== state.includeAltVersionsInQueue) {
+    useQueueStore.getState().setIncludeAltVersions(state.includeAltVersionsInQueue);
+  }
+});
 
 export const useUiStore = create<UiState>((set, get) => ({
   route: typeof window !== 'undefined' ? parseHash(window.location.hash) : { page: 'home' },
@@ -868,11 +893,42 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   playTrackList: async (tracks, startTrack) => {
     if (!tracks.length) return;
+    const includeAlt = useSettingsStore.getState().includeAltVersionsInQueue;
+    const qStore = useQueueStore.getState();
+    if (qStore.includeAltVersions !== includeAlt) {
+      qStore.setIncludeAltVersions(includeAlt);
+    }
     const idx = Math.max(
       0,
       tracks.findIndex((t) => t.id === startTrack.id),
     );
-    useQueueStore.getState().setActiveList(tracks, idx);
+    qStore.setActiveList(tracks, idx);
+
+    // If alternate-version filtering or a short Search list leaves < 3 upcoming songs,
+    // top up autoLane using the user's taste-ranked recommendations & shelves.
+    const curState = useQueueStore.getState();
+    const upcomingCount =
+      curState.activeIndex >= 0
+        ? Math.max(0, curState.autoLane.length - curState.activeIndex - 1)
+        : curState.autoLane.length;
+    if (upcomingCount < 3) {
+      const ui = get();
+      const lib = useLibraryStore.getState();
+      const shelfTracks = ui.shelvesData?.shelves.flatMap((s) => s.tracks) ?? [];
+      const pool: Track[] = [
+        ...(ui.pickedResult?.tracks ?? []),
+        ...ui.moodTracks,
+        ...shelfTracks,
+        ...lib.likedSongs,
+        ...lib.playHistory,
+      ];
+      if (pool.length > 0) {
+        const signals = buildLiveTasteShuffleSignals();
+        const rankedPool = rankTracksByTaste(pool, signals).slice(0, 24);
+        useQueueStore.getState().appendAutoLane(rankedPool);
+      }
+    }
+
     await auralisEngine.playTrack(startTrack);
     if (!useSettingsStore.getState().historyPaused) {
       api.saveHistory(startTrack);

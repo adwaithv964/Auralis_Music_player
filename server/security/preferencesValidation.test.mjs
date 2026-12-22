@@ -11,16 +11,22 @@ assert.ok(SUPPORTED_MUSIC_LANGUAGES.includes('malayalam'));
 assert.ok(SUPPORTED_MUSIC_LANGUAGES.includes('telugu'));
 assert.ok(SUPPORTED_MUSIC_LANGUAGES.includes('kannada'));
 
-// Valid multi-select musicLanguages + musicLanguagesSet
+// Valid multi-select musicLanguages + musicLanguagesSet + includeAltVersionsInQueue
 const valid = validatePreferencesPatch({
   musicLanguages: ['Malayalam', 'Telugu', 'Kannada', 'malayalam'],
   musicLanguagesSet: true,
+  includeAltVersionsInQueue: true,
   theme: 'dark',
 });
 assert.equal(valid.ok, true);
 assert.deepEqual(valid.data.musicLanguages, ['malayalam', 'telugu', 'kannada']);
 assert.equal(valid.data.musicLanguagesSet, true);
+assert.equal(valid.data.includeAltVersionsInQueue, true);
 assert.equal(valid.data.theme, 'dark');
+
+// Rejects non-boolean includeAltVersionsInQueue
+const badAltFlag = validatePreferencesPatch({ includeAltVersionsInQueue: 'yes' });
+assert.equal(badAltFlag.ok, false);
 
 // Rejects empty musicLanguages array
 const empty = validatePreferencesPatch({ musicLanguages: [] });

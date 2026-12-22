@@ -33,6 +33,7 @@ const ALLOWED_PREFERENCE_KEYS = [
   'normalize',
   'private',
   'historyPaused',
+  'includeAltVersionsInQueue',
   'reducedMotion',
   'compact',
   'volume',
@@ -102,6 +103,7 @@ function validatePreferencesPatch(body) {
       key === 'normalize' ||
       key === 'private' ||
       key === 'historyPaused' ||
+      key === 'includeAltVersionsInQueue' ||
       key === 'reducedMotion' ||
       key === 'compact' ||
       key === 'shuffle' ||

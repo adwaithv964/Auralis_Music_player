@@ -91,6 +91,7 @@ export interface SettingsState {
   rememberAlbumPreset: boolean;
   defaultPresetId: string;
   albumPresets: Record<string, string>;
+  includeAltVersionsInQueue: boolean;
   sleepTimer: SleepTimerState;
   dsp: DspPreferences;
   appVersion: string;
@@ -174,6 +175,7 @@ interface PersistedAppearance {
   musicLanguages?: string[];
   musicLanguagesSet?: boolean;
   historyPaused?: boolean;
+  includeAltVersionsInQueue?: boolean;
 }
 
 function appearanceKey(ownerId: string | null): string | null {
@@ -215,6 +217,7 @@ function writeAppearanceToLs(ownerId: string | null, st: SettingsState): void {
       musicLanguages: st.musicLanguages,
       musicLanguagesSet: st.musicLanguagesSet,
       historyPaused: st.historyPaused,
+      includeAltVersionsInQueue: st.includeAltVersionsInQueue,
     };
     localStorage.setItem(key, JSON.stringify(payload));
   } catch {
@@ -279,6 +282,7 @@ const DEFAULT_SETTINGS_VALUES = {
   rememberAlbumPreset: true,
   defaultPresetId: 'reference',
   albumPresets: {} as Record<string, string>,
+  includeAltVersionsInQueue: false,
   sleepTimer: { mode: 'off', endsAt: null, label: 'Off' } as SleepTimerState,
   dsp: DEFAULT_DSP,
 };
@@ -333,6 +337,9 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         remotePatch.musicLanguagesSet = st.musicLanguagesSet;
       }
       if (partial.historyPaused !== undefined) remotePatch.historyPaused = st.historyPaused;
+      if (partial.includeAltVersionsInQueue !== undefined) {
+        remotePatch.includeAltVersionsInQueue = st.includeAltVersionsInQueue;
+      }
       if (partial.volume !== undefined) remotePatch.volume = st.volume;
       if (partial.crossfadeSec !== undefined) remotePatch.crossfade = st.crossfadeSec;
       if (partial.gapless !== undefined) remotePatch.gapless = st.gapless;
@@ -459,6 +466,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       musicLanguagesSet: Boolean(saved.musicLanguagesSet),
       settingsHydrated: false,
       historyPaused: saved.historyPaused ?? DEFAULT_SETTINGS_VALUES.historyPaused,
+      includeAltVersionsInQueue:
+        typeof saved.includeAltVersionsInQueue === 'boolean'
+          ? saved.includeAltVersionsInQueue
+          : DEFAULT_SETTINGS_VALUES.includeAltVersionsInQueue,
     }));
   },
 
@@ -517,6 +528,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       const historyPaused =
         savedLs.historyPaused ??
         (typeof mongoPrefs?.historyPaused === 'boolean' ? mongoPrefs.historyPaused : state.historyPaused);
+      const includeAltVersionsInQueue =
+        typeof savedLs.includeAltVersionsInQueue === 'boolean'
+          ? savedLs.includeAltVersionsInQueue
+          : typeof mongoPrefs?.includeAltVersionsInQueue === 'boolean'
+            ? mongoPrefs.includeAltVersionsInQueue
+            : state.includeAltVersionsInQueue;
       const volume = typeof mongoPrefs?.volume === 'number' ? mongoPrefs.volume : state.volume;
       const crossfadeSec =
         typeof mongoPrefs?.crossfade === 'number'
@@ -550,6 +567,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         musicLanguagesSet,
         settingsHydrated: true,
         historyPaused,
+        includeAltVersionsInQueue,
         volume,
         crossfadeSec,
         gapless,

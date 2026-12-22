@@ -46,6 +46,7 @@ export function RightPanel() {
   const reorderQueue = useQueueStore((s) => s.reorderQueue);
   const removeFromQueue = useQueueStore((s) => s.removeFromQueue);
   const clearQueue = useQueueStore((s) => s.clearQueue);
+  const playQueuedTrack = useQueueStore((s) => s.playQueuedTrack);
 
   const activeProfile = useSettingsStore((s) => s.dsp.activeProfile);
   const albumPresets = useSettingsStore((s) => s.albumPresets);
@@ -260,7 +261,10 @@ export function RightPanel() {
                       <div
                         className={styles.queueItem}
                         style={{ cursor: 'pointer', padding: 0 }}
-                        onClick={() => void auralisEngine.playTrack(nextTrack)}
+                        onClick={() => {
+                          playQueuedTrack(nextTrack, userLane[0] ? 'user' : 'auto');
+                          void auralisEngine.playTrack(nextTrack);
+                        }}
                       >
                         <div className={styles.queueThumb}>
                           <TrackArtwork
@@ -352,7 +356,13 @@ export function RightPanel() {
                         iconSize={14}
                       />
                     </div>
-                    <div style={{ minWidth: 0 }} onClick={() => void auralisEngine.playTrack(t)}>
+                    <div
+                      style={{ minWidth: 0 }}
+                      onClick={() => {
+                        playQueuedTrack(t, 'user', idx);
+                        void auralisEngine.playTrack(t);
+                      }}
+                    >
                       <div style={{ fontSize: 'var(--text-xs)', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                         {cleanTrackTitle(t.title)}
                       </div>
@@ -403,7 +413,10 @@ export function RightPanel() {
                     key={`${t.id}-ctx-${idx}`}
                     className={styles.queueItem}
                     style={{ cursor: 'pointer' }}
-                    onClick={() => void auralisEngine.playTrack(t)}
+                    onClick={() => {
+                      playQueuedTrack(t, 'auto', activeIndex + 1 + idx);
+                      void auralisEngine.playTrack(t);
+                    }}
                   >
                     <div className={styles.queueThumb}>
                       <TrackArtwork

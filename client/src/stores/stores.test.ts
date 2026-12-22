@@ -4,11 +4,18 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { ContextMenu } from '../components/ui/ContextMenu';
 import {
   areSameCanonicalTrack,
+  extractBaseSongKeys,
   getCanonicalTrackKey,
+  isAlternateVersionMatch,
   normalizePrimaryArtist,
   normalizeTrackTitle,
   useQueueStore,
 } from './queueStore';
+import {
+  buildTasteShuffleSignals,
+  pickTasteShuffleIndex,
+  scoreTrackForShuffle,
+} from '../recs/tasteShuffle';
 import { usePlayerStore, usePlaybackClockStore } from './playerStore';
 import { useSettingsStore } from './settingsStore';
 import { useUiStore } from './uiStore';
@@ -339,5 +346,134 @@ describe('Zustand stores', () => {
       });
       host.remove();
     }
+  });
+
+  it('blocks alternate song versions and mashups from autoLane by default, unless enabled in settings', () => {
+    const rathinamo = makeTrack('saavn-r1', 'Rathinamo', { artist: 'Saurav Srisan', duration: 210 });
+    const mashup = makeTrack('saavn-r2', 'Rathinamo X Yaarukkum Sollaama', {
+      artist: 'DJ Sergio, Saurav Srisan, Thaman S',
+      duration: 195,
+    });
+    const female = makeTrack('saavn-r3', 'Rathinamo (Female Version)', {
+      artist: 'Saurav Srisan, Tanisha Gnanavel',
+      duration: 214,
+    });
+    const cover = makeTrack('saavn-r4', 'Rathinamo (Cover Version)', {
+      artist: 'Vici',
+      duration: 180,
+    });
+    const unrelated = makeTrack('saavn-r5', 'Kanmani Anbodu', {
+      artist: 'Ilaiyaraaja',
+      duration: 250,
+    });
+
+    expect(extractBaseSongKeys(mashup.title)).toContain('rathinamo');
+    expect(isAlternateVersionMatch(rathinamo, mashup)).toBe(true);
+    expect(isAlternateVersionMatch(rathinamo, female)).toBe(true);
+    expect(isAlternateVersionMatch(rathinamo, cover)).toBe(true);
+    expect(isAlternateVersionMatch(rathinamo, unrelated)).toBe(false);
+
+    // Default OFF: includeAltVersionsInQueue === false
+    useSettingsStore.getState().resetSettings('user:alt-test');
+    expect(useSettingsStore.getState().includeAltVersionsInQueue).toBe(false);
+    useSettingsStore.getState().updateSettings({ includeAltVersionsInQueue: true });
+    useSettingsStore.getState().resetSettings('user:alt-test');
+    expect(useSettingsStore.getState().includeAltVersionsInQueue).toBe(true);
+    useSettingsStore.getState().resetSettings('user:alt-test-mongo');
+    useSettingsStore.getState().hydrateSettings(null, { includeAltVersionsInQueue: true });
+    expect(useSettingsStore.getState().includeAltVersionsInQueue).toBe(true);
+
+    const q = useQueueStore.getState();
+    q.setIncludeAltVersions(false);
+    q.setActiveList([rathinamo, mashup, female, cover, unrelated], 0);
+    expect(useQueueStore.getState().autoLane.map((t) => t.id)).toEqual(['saavn-r1', 'saavn-r5']);
+
+    // Setting ON allows distinct alternate versions in autoLane while still blocking exact duplicates
+    q.setIncludeAltVersions(true);
+    q.setActiveList(
+      [
+        rathinamo,
+        mashup,
+        female,
+        cover,
+        { ...rathinamo, id: 'saavn-r1-dup', title: 'Rathinamo - Lyric' },
+        unrelated,
+      ],
+      0,
+    );
+    expect(useQueueStore.getState().autoLane.map((t) => t.id)).toEqual([
+      'saavn-r1',
+      'saavn-r2',
+      'saavn-r3',
+      'saavn-r4',
+      'saavn-r5',
+    ]);
+  });
+
+  it('never replays a played song automatically unless the user explicitly selects or queues it again', () => {
+    const t1 = makeTrack('saavn-p1', 'First Played', { artist: 'Artist One', duration: 200 });
+    const t2 = makeTrack('saavn-p2', 'Second Song', { artist: 'Artist Two', duration: 210 });
+    const t3 = makeTrack('saavn-p3', 'Third Song', { artist: 'Artist Three', duration: 220 });
+
+    const q = useQueueStore.getState();
+    q.setShuffle(true);
+    q.setActiveList([t1, t2, t3], 0);
+    // t1 is currently playing -> marked played
+    const second = q.nextTrack();
+    expect(['saavn-p2', 'saavn-p3']).toContain(second?.id);
+    const third = q.nextTrack();
+    expect(['saavn-p2', 'saavn-p3']).toContain(third?.id);
+    expect(third?.id).not.toBe(second?.id);
+
+    // Once all songs in autoLane have played and repeat=off, nothing replays automatically
+    expect(q.nextTrack()).toBeNull();
+
+    // Appending a list containing t1 again skips t1 automatically
+    expect(q.appendAutoLane([t1])).toBe(0);
+
+    // Explicit user selection plays t1 again when chosen directly
+    q.setActiveList([t1, t2], 0);
+    expect(useQueueStore.getState().autoLane[0]?.id).toBe('saavn-p1');
+  });
+
+  it('uses common taste-shuffle engine weighted by likes, playlists, history, languages, and exclusions', () => {
+    const likedArtistTrack = makeTrack('saavn-t1', 'Favorite Vibe', {
+      artist: 'Jakes Bejoy',
+      language: 'malayalam',
+      duration: 210,
+    });
+    const dislikedArtistTrack = makeTrack('saavn-t2', 'Hidden Artist Track', {
+      artist: 'Blocked Singer',
+      language: 'hindi',
+      duration: 205,
+    });
+    const neutralTrack = makeTrack('saavn-t3', 'Other Track', {
+      artist: 'Random Singer',
+      language: 'tamil',
+      duration: 215,
+    });
+
+    const signals = buildTasteShuffleSignals({
+      likedSongs: [makeTrack('saavn-like', 'Earlier Hit', { artist: 'Jakes Bejoy', language: 'malayalam' })],
+      playlists: [],
+      playHistory: [makeTrack('saavn-hist', 'History Hit', { artist: 'Jakes Bejoy', language: 'malayalam' })],
+      excludedIds: ['saavn-t2'],
+      musicLanguages: ['malayalam'],
+      recentArtists: [],
+    });
+
+    expect(scoreTrackForShuffle(likedArtistTrack, signals)).toBeGreaterThan(
+      scoreTrackForShuffle(neutralTrack, signals),
+    );
+    expect(scoreTrackForShuffle(neutralTrack, signals)).toBeGreaterThan(
+      scoreTrackForShuffle(dislikedArtistTrack, signals),
+    );
+
+    const pickedIdx = pickTasteShuffleIndex(
+      [dislikedArtistTrack, likedArtistTrack, neutralTrack],
+      signals,
+      () => 0.01,
+    );
+    expect(pickedIdx).toBe(1);
   });
 });

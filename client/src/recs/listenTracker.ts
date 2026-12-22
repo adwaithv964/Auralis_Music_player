@@ -557,3 +557,10 @@ export function resetListenTrackerForIdentity(): void {
   pendingSaveUserId = null;
   memBuckets.clear();
 }
+
+export function getCachedShuffleProfileSync(userId: string): Profile | null {
+  const bucket = memBuckets.get(userId);
+  if (!bucket) return null;
+  if (bucket.events.length === 0 && !bucket.baseline) return null;
+  return buildProfile(bucket.events, Date.now(), bucket.baseline);
+}
