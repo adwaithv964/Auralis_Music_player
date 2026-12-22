@@ -179,6 +179,7 @@ export type DiscoveryAlbum = z.infer<typeof DiscoveryAlbumSchema>;
 
 export const ShelvesResponseSchema = z.object({
   language: z.string(),
+  languages: z.array(z.string()).optional(),
   updatedAt: z.number(),
   fetchedAt: z.number(),
   ttlSec: z.number().default(900),
@@ -195,6 +196,7 @@ export type ShelvesResponse = z.infer<typeof ShelvesResponseSchema>;
 export const ShelfMoreResponseSchema = z.object({
   shelf: z.string(),
   language: z.string(),
+  languages: z.array(z.string()).optional(),
   items: z.array(TrackSchema).default([]),
   nextCursor: z.string().nullable().default(null),
   hasMore: z.boolean().default(false),
@@ -206,6 +208,7 @@ export type ShelfMoreResponse = z.infer<typeof ShelfMoreResponseSchema>;
 
 export const MoodShelvesResponseSchema = z.object({
   language: z.string(),
+  languages: z.array(z.string()).optional(),
   mood: z.string(),
   tracks: z.array(TrackSchema).default([]),
   fetchedAt: z.number(),
@@ -367,6 +370,8 @@ export const PreferencesSchema = z.object({
   compact: z.boolean().default(false),
   volume: z.number().min(0).max(100).default(62),
   language: z.string().default('malayalam'),
+  musicLanguages: z.array(z.string()).optional(),
+  musicLanguagesSet: z.boolean().optional(),
   shuffle: z.boolean().default(false),
   repeat: z.boolean().default(false),
 }).passthrough();

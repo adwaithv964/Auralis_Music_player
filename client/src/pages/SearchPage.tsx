@@ -4,6 +4,7 @@ import { CloseIcon, PlayIcon, SearchIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackRow } from '../components/ui/TrackRow';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
+import { MUSIC_LANGUAGES, formatMusicLanguageLabel } from '../config/musicLanguages';
 import { useAuth } from '../context/useAuth';
 import { createDebouncedAggregatedSearch, JioSaavnProvider, musicProvider } from '../providers/jiosaavn';
 import { getApiSessionEpoch } from '../services/api';
@@ -14,7 +15,7 @@ import type {
   SearchPlaylist,
   Track,
 } from '../providers/schemas';
-import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore } from '../stores';
+import { useLibraryStore, usePlayerStore, useUiStore } from '../stores';
 import {
   artThumb,
   cleanTrackTitle,
@@ -159,12 +160,12 @@ export function SearchPage() {
   const openContextMenu = useUiStore((s) => s.openContextMenu);
   const navigate = useUiStore((s) => s.navigate);
 
-  const homeLanguage = useSettingsStore((s) => s.language);
   const favorites = useLibraryStore((s) => s.favorites);
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
-  const [anyLanguage, setAnyLanguage] = useState(false);
+  // Search is strictly global by default ('all'); users can optionally filter results with a language chip
+  const [languageFilter, setLanguageFilter] = useState<string>('all');
   const [activeTab, setActiveTab] = useState<SearchTab>('all');
   const [activeTile, setActiveTile] = useState<{ id: string; label: string } | null>(null);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => readRecentSearches(userId));
@@ -178,7 +179,8 @@ export function SearchPage() {
   const [loadingMoreKey, setLoadingMoreKey] = useState('');
   const loadMoreCtrlRef = useRef<AbortController | null>(null);
 
-  const effectiveLang = anyLanguage ? 'all' : homeLanguage;
+  const effectiveLang = languageFilter;
+  const anyLanguage = effectiveLang === 'all';
   const trimmed = searchQuery.trim();
   const reqKey = trimmed
     ? `q:${trimmed}|${effectiveLang}`
@@ -408,7 +410,7 @@ export function SearchPage() {
         )}
       </div>
 
-      {/* Filter chips + Any language toggle */}
+      {/* Result type tabs + optional language filter chips (global search by default) */}
       <div className={styles.searchControlsRow}>
         {reqKey ? (
           <div className={styles.moodStrip} role="tablist" aria-label="Filter results">
@@ -430,18 +432,34 @@ export function SearchPage() {
           </div>
         ) : (
           <span className={styles.quickSub}>
-            Searching {anyLanguage ? 'all languages' : `${homeLanguage} only`}
+            Searching {anyLanguage ? 'all languages globally' : `${formatMusicLanguageLabel(effectiveLang)} only`}
           </span>
         )}
 
-        <button
-          type="button"
-          className={`${styles.chip} ${anyLanguage ? styles.chipActive : ''}`}
-          aria-pressed={anyLanguage}
-          onClick={() => setAnyLanguage((prev) => !prev)}
-        >
-          Any language
-        </button>
+        <div className={styles.moodStrip} role="group" aria-label="Optional language filter">
+          <button
+            type="button"
+            className={`${styles.chip} ${anyLanguage ? styles.chipActive : ''}`}
+            aria-pressed={anyLanguage}
+            onClick={() => setLanguageFilter('all')}
+          >
+            All languages
+          </button>
+          {MUSIC_LANGUAGES.slice(0, 6).map((lang) => {
+            const active = languageFilter === lang.id;
+            return (
+              <button
+                key={lang.id}
+                type="button"
+                className={`${styles.chip} ${active ? styles.chipActive : ''}`}
+                aria-pressed={active}
+                onClick={() => setLanguageFilter((prev) => (prev === lang.id ? 'all' : lang.id))}
+              >
+                {lang.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {!reqKey ? (
@@ -521,7 +539,7 @@ export function SearchPage() {
           {activeTile && !trimmed && (
             <div className={styles.shelfHeader}>
               <h2 className={styles.shelfTitle}>
-                {activeTile.label} ({anyLanguage ? 'All languages' : homeLanguage})
+                {activeTile.label} ({anyLanguage ? 'All languages' : formatMusicLanguageLabel(effectiveLang)})
               </h2>
               <button
                 type="button"
@@ -561,7 +579,7 @@ export function SearchPage() {
               </p>
               {hiddenByLanguageCount > 0 && !anyLanguage && (
                 <p style={{ margin: '0 0 14px' }}>
-                  {hiddenByLanguageCount} {hiddenByLanguageCount === 1 ? 'result was' : 'results were'} hidden by the {homeLanguage} language filter.
+                  {hiddenByLanguageCount} {hiddenByLanguageCount === 1 ? 'result was' : 'results were'} hidden by the {formatMusicLanguageLabel(effectiveLang)} language filter.
                 </p>
               )}
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 10 }}>
@@ -569,9 +587,9 @@ export function SearchPage() {
                   <button
                     type="button"
                     className={styles.primaryBtn}
-                    onClick={() => setAnyLanguage(true)}
+                    onClick={() => setLanguageFilter('all')}
                   >
-                    Search any language
+                    Search all languages
                   </button>
                 )}
                 {suggestions.map((sugg) => (

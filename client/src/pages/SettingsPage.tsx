@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { MUSIC_LANGUAGES, normalizeMusicLanguages } from '../config/musicLanguages';
 import { useAuth } from '../context/useAuth';
 import { MASTER_PROFILES } from '../engine/presets';
 import { api } from '../services/api';
@@ -189,7 +190,7 @@ export function SettingsPage() {
   const reducedMotion = useSettingsStore((s) => s.reducedMotion);
   const defaultRightPanel = useSettingsStore((s) => s.defaultRightPanel);
   const defaultSidebarCollapsed = useSettingsStore((s) => s.defaultSidebarCollapsed);
-  const language = useSettingsStore((s) => s.language);
+  const musicLanguages = useSettingsStore((s) => s.musicLanguages);
   const historyPaused = useSettingsStore((s) => s.historyPaused);
   const crossfadeSec = useSettingsStore((s) => s.crossfadeSec);
   const gapless = useSettingsStore((s) => s.gapless);
@@ -201,6 +202,22 @@ export function SettingsPage() {
   const setSleepTimer = useSettingsStore((s) => s.setSleepTimer);
   const resetPickedForYou = useUiStore((s) => s.resetPickedForYou);
   const clearRecommendationData = useUiStore((s) => s.clearRecommendationData);
+  const mood = useUiStore((s) => s.mood);
+  const loadHomeData = useUiStore((s) => s.loadHomeData);
+  const loadPickedForYou = useUiStore((s) => s.loadPickedForYou);
+
+  const toggleMusicLanguage = (langId: string) => {
+    const current = normalizeMusicLanguages(musicLanguages);
+    const exists = current.includes(langId);
+    if (exists && current.length <= 1) {
+      showToast('Select at least one music language');
+      return;
+    }
+    const next = exists ? current.filter((l) => l !== langId) : [...current, langId];
+    updateSettings({ musicLanguages: next, musicLanguagesSet: true });
+    void loadHomeData(next, mood, { force: true });
+    void loadPickedForYou(next, { force: true });
+  };
 
   return (
     <div className={styles.page}>
@@ -353,20 +370,34 @@ export function SettingsPage() {
             </div>
           </div>
 
-          <div className={styles.settingRow}>
-            <label htmlFor="settings-lang">Content language default</label>
-            <select
-              id="settings-lang"
-              className={styles.sortSelect}
-              value={language}
-              onChange={(e) => updateSettings({ language: e.target.value })}
+          <div className={styles.settingRow} style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
+            <div>
+              <div>Music languages</div>
+              <div className={styles.quickSub}>
+                Controls Home, moods, Trending, and Picked for you. Search always stays global.
+              </div>
+            </div>
+            <div
+              className={styles.chipRow}
+              role="group"
+              aria-label="Music languages"
+              data-testid="settings-music-languages"
             >
-              <option value="Malayalam">Malayalam</option>
-              <option value="Tamil">Tamil</option>
-              <option value="Hindi">Hindi</option>
-              <option value="English">English</option>
-              <option value="All">All Languages</option>
-            </select>
+              {MUSIC_LANGUAGES.map((opt) => {
+                const active = musicLanguages.includes(opt.id);
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={active}
+                    className={`${styles.chip} ${active ? styles.chipActive : ''}`}
+                    onClick={() => toggleMusicLanguage(opt.id)}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </section>
 

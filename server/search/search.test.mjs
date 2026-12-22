@@ -101,4 +101,48 @@ assert.equal(combo[0].id, 'orig');
 // 11. Single-char token in "O M" does not prefix-match "O Maahi"
 assert.equal(fuzzyMatchToken('m', ['maahi']), 'none');
 
-console.log('server/search tests passed (11/11 assertions)');
+// 12. Global search defaults to 'all' (no language restriction) and supports Telugu/Kannada when optional filter is chosen
+const { searchAll, _clearSearchCacheForTests } = require('./index.js');
+{
+  _clearSearchCacheForTests();
+  const originalFetch = global.fetch;
+  global.fetch = async (url) => {
+    const u = String(url);
+    if (u.includes('search.getResults')) {
+      return new Response(
+        JSON.stringify({
+          total: 3,
+          results: [
+            { id: 's-ml', title: 'Malare', primary_artists: 'Vijay Yesudas', language: 'malayalam', play_count: '1000', more_info: { album: 'Premam', duration: '300' } },
+            { id: 's-te', title: 'Samajavaragamana', primary_artists: 'Sid Sriram', language: 'telugu', play_count: '1000', more_info: { album: 'Ala Vaikunthapurramuloo', duration: '220' } },
+            { id: 's-kn', title: 'Belageddu', primary_artists: 'Vijay Prakash', language: 'kannada', play_count: '1000', more_info: { album: 'Kirik Party', duration: '230' } },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ results: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    // Omitting lang must default to global ('all'), returning Telugu/Kannada/Malayalam without restriction
+    const globalRes = await searchAll({ q: 'a' });
+    assert.equal(globalRes.language, 'all', 'searchAll must default lang to all (global)');
+    assert.equal(globalRes.anyLanguage, true);
+
+    const globalMulti = await searchAll({ q: 'Sid Sriram', types: 'songs' });
+    assert.equal(globalMulti.language, 'all');
+
+    // Optional language filter for Telugu keeps only Telugu
+    const teFiltered = filterByLanguage(mixed, 'Telugu');
+    assert.equal(teFiltered.kept.length, 1);
+    assert.equal(teFiltered.kept[0].id, '2');
+  } finally {
+    global.fetch = originalFetch;
+    _clearSearchCacheForTests();
+  }
+}
+
+console.log('server/search tests passed (12/12 assertions)');

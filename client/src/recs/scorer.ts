@@ -167,6 +167,14 @@ export function reRankMMR(
 ): ScoredPick[] {
   const rng = makeDailyRng(ctx.userId, ctx.dateStr);
   const targetLang = ctx.targetLanguage.trim().toLowerCase();
+  const targetLangList =
+    Array.isArray(ctx.targetLanguages) && ctx.targetLanguages.length > 0
+      ? ctx.targetLanguages.map((l) => l.trim().toLowerCase()).filter(Boolean)
+      : targetLang
+        ? [targetLang]
+        : ['all'];
+  const isAllLangs = targetLangList.includes('all');
+  const allowedLangSet = new Set(targetLangList);
 
   // Exclude hidden tracks, invalid images, compilation covers, and wrong-language tracks
   const eligible: Array<{ track: CandidateTrack; rawScore: number; jitter: number; tier: 'best' | 'adjacent' | 'explore' }> = [];
@@ -178,7 +186,7 @@ export function reRankMMR(
     if (isPlaceholderImageUrl(c.artworkUrl)) continue;
     if (isCompilationAlbum(c.album)) continue;
     const cLang = String(c.language || '').trim().toLowerCase();
-    if (targetLang && targetLang !== 'all' && cLang !== targetLang) continue;
+    if (!isAllLangs && !allowedLangSet.has(cLang)) continue;
 
     seenIds.add(c.id);
     const rawScore = score(c, profile, ctx);

@@ -6,10 +6,10 @@ const {
   isPlaceholderImage,
   upgradeImage,
 } = require('./providers');
-const { normalizeLang } = require('./rank');
+const { normalizeLang, normalizeLangList, formatLangsKey } = require('./rank');
 
 const ARTIST_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const ALL_LANGS = ['malayalam', 'tamil', 'hindi', 'english'];
+const ALL_LANGS = ['malayalam', 'tamil', 'hindi', 'english', 'telugu', 'kannada', 'punjabi', 'bengali', 'marathi'];
 
 const CURATED_ARTISTS = {
   malayalam: [
@@ -61,6 +61,56 @@ const CURATED_ARTISTS = {
     'Bruno Mars',
     'Ariana Grande',
     'Post Malone',
+  ],
+  telugu: [
+    'Sid Sriram',
+    'Devi Sri Prasad',
+    'Thaman S',
+    'Anirudh Ravichander',
+    'M.M. Keeravani',
+    'Anurag Kulkarni',
+    'Ram Miriyala',
+    'Shreya Ghoshal',
+    'S.P. Balasubrahmanyam',
+    'Hesham Abdul Wahab',
+  ],
+  kannada: [
+    'Sanjith Hegde',
+    'Vijay Prakash',
+    'Sonu Nigam',
+    'Arjun Janya',
+    'Ravi Basrur',
+    'Charan Raj',
+    'B. Ajaneesh Loknath',
+    'Raghu Dixit',
+    'Armaan Malik',
+    'Shreya Ghoshal',
+  ],
+  punjabi: [
+    'Diljit Dosanjh',
+    'AP Dhillon',
+    'Karan Aujla',
+    'Sidhu Moose Wala',
+    'Guru Randhawa',
+    'B Praak',
+    'Harrdy Sandhu',
+    'Sunanda Sharma',
+  ],
+  bengali: [
+    'Arijit Singh',
+    'Anupam Roy',
+    'Shreya Ghoshal',
+    'Nachiketa Chakraborty',
+    'Anjan Dutt',
+    'Lagnajita Chakraborty',
+  ],
+  marathi: [
+    'Ajay-Atul',
+    'Shreya Ghoshal',
+    'Avadhoot Gupte',
+    'Swapnil Bandodkar',
+    'Bela Shende',
+    'Adarsh Shinde',
   ],
 };
 
@@ -121,17 +171,21 @@ async function resolveCuratedArtist(name, language = 'malayalam', { force = fals
 /**
  * Returns curated popular artists with real artist photos (or empty artworkUrl for initials fallback).
  */
-async function getPopularArtistsForLanguage(lang = 'malayalam', { force = false } = {}) {
-  const normLang = normalizeLang(lang);
-  const cacheKey = `disc:popular_artists:v2:${normLang}`;
+async function getPopularArtistsForLanguage(langOrLangs = 'malayalam', { force = false } = {}) {
+  const langList = normalizeLangList(langOrLangs);
+  const langsKey = formatLangsKey(langList);
+  const isSingleAll = langList.length === 1 && langList[0] === 'all';
+  const isMulti = langList.length > 1;
+  const cacheKey = `disc:popular_artists:v2:${langsKey}`;
 
   const cached = await discoveryCache.getOrFetch(
     cacheKey,
     ARTIST_CACHE_TTL_MS,
     async () => {
-      if (normLang === 'all') {
+      if (isSingleAll || isMulti) {
+        const targetList = isSingleAll ? ALL_LANGS.slice(0, 4) : langList;
         const perLang = await Promise.all(
-          ALL_LANGS.map((l) => getPopularArtistsForLanguage(l, { force })),
+          targetList.map((l) => getPopularArtistsForLanguage(l, { force })),
         );
         const seenIds = new Set();
         const merged = [];
@@ -147,6 +201,7 @@ async function getPopularArtistsForLanguage(lang = 'malayalam', { force = false 
         return merged.slice(0, 16);
       }
 
+      const normLang = langList[0] || 'malayalam';
       const names = CURATED_ARTISTS[normLang] || CURATED_ARTISTS.malayalam;
       const resolved = await Promise.all(
         names.map((n) => resolveCuratedArtist(n, normLang, { force }).catch(() => null)),

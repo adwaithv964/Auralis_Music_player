@@ -120,7 +120,7 @@ async function generateRecommendationCandidates(input = {}) {
   const seedArtistIds = normalizeSeedList(input.seedArtistIds, 6);
   const seedArtists = normalizeSeedList(input.seedArtists, 8);
   const seedTracksMeta = Array.isArray(input.seedTracks) ? input.seedTracks.slice(0, 8) : [];
-  const rawLangs = normalizeSeedList(input.languages, 3).map((l) => normalizeLang(l));
+  const rawLangs = normalizeSeedList(input.languages, 6).map((l) => normalizeLang(l));
   const languages = rawLangs.length > 0 ? rawLangs : ['malayalam'];
   const primaryLang = languages[0] === 'all' ? 'malayalam' : languages[0];
   const recentMood = String(input.mood || '').trim().toLowerCase();
@@ -235,7 +235,7 @@ async function generateRecommendationCandidates(input = {}) {
       const sourceCTask = withTimeout(
         (async () => {
           const out = [];
-          const targetLangs = languages.filter((l) => l === 'all' || KNOWN_LANGUAGES.has(l)).slice(0, 2);
+          const targetLangs = languages.filter((l) => l === 'all' || KNOWN_LANGUAGES.has(l)).slice(0, 4);
           if (targetLangs.length === 0) targetLangs.push('malayalam');
           const jobs = [];
           for (const lang of targetLangs) {
@@ -276,8 +276,9 @@ async function generateRecommendationCandidates(input = {}) {
           const moodTargets = new Set(HOUR_MOOD_MAP[hourBucket] || ['melody', 'romantic']);
           if (recentMood) moodTargets.add(recentMood);
           const moodList = Array.from(moodTargets).slice(0, 3);
+          const moodLangs = languages.includes('all') ? ['all'] : languages.slice(0, 4);
           const settled = await Promise.allSettled(
-            moodList.map((m) => fetchMoodTracks({ lang: primaryLang, mood: m })),
+            moodList.map((m) => fetchMoodTracks({ langs: moodLangs, mood: m })),
           );
           for (let i = 0; i < settled.length; i += 1) {
             const res = settled[i];

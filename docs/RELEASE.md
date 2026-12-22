@@ -116,3 +116,28 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 - **Required Vercel Environment Variables (Production & Preview):** `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET`, `YOUTUBE_API_KEY` (never `VITE_YOUTUBE_API_KEY`), and optionally `ALLOWED_ORIGINS=https://auralis-music-player.vercel.app`.
 - **Serverless Safeguards:** Cached global MongoDB connection (`ensureDbConnected()`, `maxPoolSize: 5`), `OverwriteModelError`-safe Mongoose model exports, fast skip of `yt-dlp` binary spawn under `VERCEL`, idle-friendly discovery prewarm, and native India direct JioSaavn fetch on `bom1`.
 - **Optional Failover (Google Cloud Run):** [Dockerfile](file:///c:/Projects/Music_Player/Dockerfile) & [.dockerignore](file:///c:/Projects/Music_Player/.dockerignore) remain available for container hosting (`us-central1`, `--min-instances=0`) if ever needed.
+
+---
+
+## 9. Multi-Language Discovery, Global Search & Free Account Recovery Release Steps
+
+### Additive Schema & Environment Changes (100% Backward-Compatible)
+- **`User.preferences` (additive fields only):** Added `musicLanguages` (`string[]`) and `musicLanguagesSet` (`boolean`, default `false`). Existing `preferences.language` remains untouched for older cached PWA clients.
+- **`UserAuth` & Recovery Collections (additive only):** Added optional `securityQuestion`, `securityAnswerHash`, `recoveryCodeHash`, `recoveryUpdatedAt`, `passwordChangedAt`, plus TTL collections `password_reset_challenges` and `auth_rate_limits`.
+- **Optional Free SMTP Env Vars (for 6-digit email OTP):** Configure `PASSWORD_RESET_SECRET`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=465`, `SMTP_SECURE=true`, `SMTP_USER`, `SMTP_PASS` (Gmail App Password), `SMTP_FROM` in Vercel Production & Preview Environment Variables. Without SMTP, Security Question and single-use Backup Recovery Code still work offline at zero cost.
+
+### API Contract Summary
+- `GET /api/search?q=<query>&lang=all` — Global search across all languages by default (`lang` optional filter chip on results).
+- `GET /api/shelves?lang=<key>&langs=malayalam,telugu` — Multi-language Home & Trending shelves scoped strictly to selected `musicLanguages`.
+- `GET /api/shelves/more?shelf=<name>&langs=<list>&cursor=<n>` — Multi-language shelf continuation.
+- `GET /api/shelves/mood?langs=<list>&mood=<id>` — Multi-language mood shelves (`romantic`, `melody`, `mass`, `sad`, `90s`, `devotional`).
+- `PATCH /api/preferences` — Accepts validated `musicLanguages` (`malayalam`, `tamil`, `hindi`, `english`, `telugu`, `kannada`, `punjabi`, `bengali`, `marathi`) and `musicLanguagesSet`.
+- `GET /api/auth/password-reset/capabilities`, `POST /api/auth/password-reset/initiate`, `POST /api/auth/password-reset/verify`, `POST /api/auth/password-reset/complete`, and authenticated `/api/auth/security*` routes.
+
+### Post-Deploy Verification Steps
+1. Verify `vercel.json` headers remain intact: `Cache-Control: no-cache, no-store, must-revalidate` on `/index.html`, `/sw.js`, `/registerSW.js`, `/manifest.webmanifest`.
+2. Verify first-login `"Choose your music languages"` prompt appears once for an account with `musicLanguagesSet: false`, persists to MongoDB on save, and does not reappear on reload.
+3. Verify **Settings → Music languages** multi-select updates Home, Mood chips, Trending, and **Picked for you**.
+4. Verify **Search** returns songs in any language globally by default (`lang=all`) and narrows results only when an optional language filter chip is selected.
+5. Verify PWA auto-update prompt (`"New version ready"` + `Reload`) triggers on tab focus / hourly check without interrupting playback.
+6. Verify **Forgot password?** flow (`email_otp` when SMTP configured, `security_question`, `recovery_code`) requires identity verification before resetting the password.

@@ -15,16 +15,19 @@ import type {
 export interface ShelvesOptions {
   etag?: string | null;
   force?: boolean;
+  langs?: string[];
   signal?: AbortSignal;
 }
 
 export interface MoodShelvesOptions {
   force?: boolean;
+  langs?: string[];
   signal?: AbortSignal;
 }
 
 export interface ShelfMoreOptions {
   language?: string;
+  langs?: string[];
   cursor?: string;
   excludeIds?: string[];
   signal?: AbortSignal;

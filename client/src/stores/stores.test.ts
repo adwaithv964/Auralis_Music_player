@@ -113,4 +113,33 @@ describe('Zustand stores', () => {
     expect(main.scrollTop).toBe(0);
     main.remove();
   });
+
+  it('persists multi-select musicLanguages and musicLanguagesSet per owner in localStorage and hydrates from mongoPrefs', () => {
+    localStorage.clear();
+    useSettingsStore.getState().resetSettings('user:multi-1');
+    expect(useSettingsStore.getState().musicLanguages).toEqual(['malayalam']);
+    expect(useSettingsStore.getState().musicLanguagesSet).toBe(false);
+
+    useSettingsStore.getState().updateSettings({
+      musicLanguages: ['Malayalam', 'Telugu', 'Kannada'],
+      musicLanguagesSet: true,
+    });
+    expect(useSettingsStore.getState().musicLanguages).toEqual(['malayalam', 'telugu', 'kannada']);
+    expect(useSettingsStore.getState().musicLanguagesSet).toBe(true);
+
+    // Reloading from localStorage restores the multi-select list for the same user
+    useSettingsStore.getState().resetSettings('user:multi-1');
+    expect(useSettingsStore.getState().musicLanguages).toEqual(['malayalam', 'telugu', 'kannada']);
+    expect(useSettingsStore.getState().musicLanguagesSet).toBe(true);
+
+    // Fresh user without local storage hydrates from server mongoPrefs
+    useSettingsStore.getState().resetSettings('user:multi-2');
+    useSettingsStore.getState().hydrateSettings(null, {
+      musicLanguages: ['tamil', 'hindi'],
+      musicLanguagesSet: true,
+    });
+    expect(useSettingsStore.getState().musicLanguages).toEqual(['tamil', 'hindi']);
+    expect(useSettingsStore.getState().musicLanguagesSet).toBe(true);
+    expect(useSettingsStore.getState().settingsHydrated).toBe(true);
+  });
 });

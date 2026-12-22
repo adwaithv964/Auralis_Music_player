@@ -8,6 +8,125 @@ const CONTROL_CHARS_RE = /[\x00-\x1f\x7f]/;
 
 const ALLOWED_GATEWAY_HOSTS = ['jiosaavn.com', 'saavn.com'];
 
+const SUPPORTED_MUSIC_LANGUAGES = [
+  'malayalam',
+  'tamil',
+  'hindi',
+  'english',
+  'telugu',
+  'kannada',
+  'punjabi',
+  'bengali',
+  'marathi',
+];
+const SUPPORTED_MUSIC_LANGUAGE_SET = new Set(SUPPORTED_MUSIC_LANGUAGES);
+
+const ALLOWED_PREFERENCE_KEYS = [
+  'theme',
+  'accent',
+  'glass',
+  'crossfade',
+  'quality',
+  'suggestions',
+  'autoplay',
+  'gapless',
+  'normalize',
+  'private',
+  'historyPaused',
+  'reducedMotion',
+  'compact',
+  'volume',
+  'language',
+  'musicLanguages',
+  'musicLanguagesSet',
+  'shuffle',
+  'repeat',
+];
+
+function normalizeMusicLanguagesInput(raw) {
+  if (!Array.isArray(raw)) {
+    return { ok: false, error: 'musicLanguages must be an array' };
+  }
+  const seen = new Set();
+  const clean = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      return { ok: false, error: 'Each music language must be a string' };
+    }
+    const norm = item.trim().toLowerCase();
+    if (!norm || norm.length > 32 || CONTROL_CHARS_RE.test(norm) || !SUPPORTED_MUSIC_LANGUAGE_SET.has(norm)) {
+      return { ok: false, error: `Unsupported music language: ${item}` };
+    }
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      clean.push(norm);
+    }
+  }
+  if (clean.length === 0) {
+    return { ok: false, error: 'Select at least one music language' };
+  }
+  if (clean.length > SUPPORTED_MUSIC_LANGUAGES.length) {
+    return { ok: false, error: 'Too many music languages selected' };
+  }
+  return { ok: true, value: clean };
+}
+
+function validatePreferencesPatch(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: 'Invalid preferences payload' };
+  }
+
+  const sanitized = {};
+  for (const key of ALLOWED_PREFERENCE_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(body, key)) continue;
+    const val = body[key];
+    if (val === undefined) continue;
+
+    if (key === 'musicLanguages') {
+      const check = normalizeMusicLanguagesInput(val);
+      if (!check.ok) return check;
+      sanitized.musicLanguages = check.value;
+    } else if (key === 'musicLanguagesSet') {
+      if (typeof val !== 'boolean') {
+        return { ok: false, error: 'musicLanguagesSet must be a boolean' };
+      }
+      sanitized.musicLanguagesSet = val;
+    } else if (key === 'language') {
+      if (typeof val !== 'string' || !val.trim() || val.length > 32 || CONTROL_CHARS_RE.test(val)) {
+        return { ok: false, error: 'Invalid language preference' };
+      }
+      sanitized.language = val.trim();
+    } else if (
+      key === 'autoplay' ||
+      key === 'gapless' ||
+      key === 'normalize' ||
+      key === 'private' ||
+      key === 'historyPaused' ||
+      key === 'reducedMotion' ||
+      key === 'compact' ||
+      key === 'shuffle' ||
+      key === 'repeat'
+    ) {
+      if (typeof val !== 'boolean') {
+        return { ok: false, error: `${key} must be a boolean` };
+      }
+      sanitized[key] = val;
+    } else if (key === 'glass' || key === 'crossfade' || key === 'volume') {
+      if (typeof val !== 'number' || !Number.isFinite(val)) {
+        return { ok: false, error: `${key} must be a finite number` };
+      }
+      sanitized[key] = val;
+    } else {
+      if (typeof val !== 'string' || val.length > 64 || CONTROL_CHARS_RE.test(val)) {
+        return { ok: false, error: `Invalid ${key} preference` };
+      }
+      sanitized[key] = val;
+    }
+  }
+
+  return { ok: true, data: sanitized };
+}
+
 function generateRequestId() {
   return crypto.randomBytes(4).toString('hex');
 }
@@ -113,6 +232,9 @@ function validateSaavnStreamQuery(query = {}, headers = {}) {
 module.exports = {
   MAX_GATEWAY_URL_LENGTH,
   MAX_STREAM_PARAM_LENGTH,
+  SUPPORTED_MUSIC_LANGUAGES,
+  normalizeMusicLanguagesInput,
+  validatePreferencesPatch,
   generateRequestId,
   sanitizeRequestId,
   validateSaavnGatewayUrl,

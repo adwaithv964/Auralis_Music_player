@@ -67,6 +67,7 @@ export interface ScoringContext {
   hourBucket: HourBucket;
   year: number;
   targetLanguage: string;
+  targetLanguages?: string[];
   recentlyPlayed: Set<string>;
   likedIds: Set<string>;
 }

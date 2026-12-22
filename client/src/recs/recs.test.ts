@@ -266,4 +266,56 @@ describe('Personalized Picked for you engine', () => {
     await clearUserCachedPicks('userB');
     expect(localStorage.getItem(recStorageKey('userA', 'picks:malayalam'))).toBeNull();
   });
+
+  it('reRankMMR filters Picked for you strictly to multi-select targetLanguages', () => {
+    const now = Date.now();
+    const prof = buildProfile([
+      makeEvent({ userId: 'u-multi', trackId: 's1', artistIds: ['a1'], language: 'malayalam', ts: now }),
+      makeEvent({ userId: 'u-multi', trackId: 's2', artistIds: ['a2'], language: 'telugu', ts: now }),
+    ]);
+
+    const candidates: CandidateTrack[] = [
+      makeCandidate({
+        id: 'ml-pick',
+        title: 'Malayalam Pick',
+        artistIds: ['a1'],
+        artist: 'Artist 1',
+        albumId: 'alb-ml',
+        language: 'malayalam',
+        artworkUrl: 'https://c.saavncdn.com/10/ml_500x500.jpg',
+      }),
+      makeCandidate({
+        id: 'te-pick',
+        title: 'Telugu Pick',
+        artistIds: ['a2'],
+        artist: 'Artist 2',
+        albumId: 'alb-te',
+        language: 'telugu',
+        artworkUrl: 'https://c.saavncdn.com/11/te_500x500.jpg',
+      }),
+      makeCandidate({
+        id: 'hi-drop',
+        title: 'Hindi Excluded',
+        artistIds: ['a3'],
+        artist: 'Artist 3',
+        albumId: 'alb-hi',
+        language: 'hindi',
+        artworkUrl: 'https://c.saavncdn.com/12/hi_500x500.jpg',
+      }),
+    ];
+
+    const ctx: ScoringContext = {
+      userId: 'u-multi',
+      dateStr: '2026-12-19',
+      hourBucket: 'evening',
+      year: 2026,
+      targetLanguage: 'malayalam,telugu',
+      targetLanguages: ['malayalam', 'telugu'],
+      recentlyPlayed: new Set(),
+      likedIds: new Set(),
+    };
+
+    const picks = reRankMMR(candidates, prof, ctx, 12);
+    expect(picks.map((p) => p.track.id).sort()).toEqual(['ml-pick', 'te-pick']);
+  });
 });

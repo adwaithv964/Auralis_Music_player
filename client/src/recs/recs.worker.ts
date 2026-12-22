@@ -12,6 +12,7 @@ export interface RecsWorkerInput {
     hourBucket: 'night' | 'morning' | 'afternoon' | 'evening';
     year: number;
     targetLanguage: string;
+    targetLanguages?: string[];
     recentlyPlayed: string[];
     likedIds: string[];
   };
@@ -35,6 +36,7 @@ self.onmessage = (ev: MessageEvent<RecsWorkerInput>) => {
       hourBucket: msg.context.hourBucket,
       year: msg.context.year,
       targetLanguage: msg.context.targetLanguage,
+      targetLanguages: msg.context.targetLanguages,
       recentlyPlayed: new Set(msg.context.recentlyPlayed),
       likedIds: new Set(msg.context.likedIds),
     },

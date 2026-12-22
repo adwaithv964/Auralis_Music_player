@@ -5,6 +5,8 @@ const require = createRequire(import.meta.url);
 const { normalizeSongItem } = require('./providers.js');
 const {
   filterStrictLanguage,
+  filterStrictLanguages,
+  normalizeLangList,
   filterAndRankNewReleases,
   rankPickedForYou,
   rankUserMostPlayed,
@@ -252,6 +254,93 @@ test('getShelves & getMoreShelfItems handle cold-start, DB-offline, user isolati
   assert.equal(yourMost.tracks.length, 10);
   assert.ok(yourMost.tracks.slice(0, 5).every((t) => t.id.startsWith('mp-')));
   assert.ok(yourMost.tracks.every((t) => t.id.startsWith('mp-') || t.id.startsWith('uh-')));
+});
+
+test('multi-select musicLanguages (e.g. malayalam + telugu) filters Home, Trending, and Picked for you strictly to selected languages', async () => {
+  const now = Date.now();
+  const future = now + 600_000;
+  const makeSongsForLang = (lang, prefix, count) =>
+    Array.from({ length: count }, (_, i) => ({
+      id: `${prefix}-${i + 1}`,
+      title: `${prefix} Track ${i + 1}`,
+      artist: `${prefix} Artist ${(i % 4) + 1}`,
+      album: `${prefix} Film ${i + 1}`,
+      albumId: `alb-${prefix}-${i + 1}`,
+      duration: 210 + i,
+      language: lang,
+      artworkUrl: `https://example.com/${prefix}-${i + 1}.jpg`,
+      previewUrl: `https://example.com/${prefix}-${i + 1}.mp4`,
+      sourceType: 'saavn',
+      releaseDate: '2026-12-10',
+      playCount: 1000 - i * 10,
+      source: 'jiosaavn:test',
+      fetchedAt: now,
+      artQuality: 'original',
+    }));
+
+  assert.deepEqual(normalizeLangList(['Malayalam', 'Telugu', 'malayalam']), ['malayalam', 'telugu']);
+
+  const strictMulti = filterStrictLanguages(
+    [
+      { id: '1', language: 'malayalam' },
+      { id: '2', language: 'telugu' },
+      { id: '3', language: 'hindi' },
+      { id: '4', language: '' },
+    ],
+    ['malayalam', 'telugu'],
+  );
+  assert.deepEqual(
+    strictMulti.kept.map((x) => x.id),
+    ['1', '2'],
+  );
+  assert.equal(strictMulti.excludedCount, 2);
+
+  for (const lang of ['malayalam', 'telugu']) {
+    discoveryCache.store.set(`disc:launch:${lang}`, {
+      value: { charts: [], new_albums: [] },
+      fetchedAt: now,
+      expiresAt: future,
+    });
+    discoveryCache.store.set(`disc:trending:${lang}`, {
+      value: { items: makeSongsForLang(lang, `tr-${lang}`, 8), excludedCount: 0 },
+      fetchedAt: now,
+      expiresAt: future,
+    });
+    discoveryCache.store.set(`disc:newreleases:${lang}:p1`, {
+      value: { songs: makeSongsForLang(lang, `nr-${lang}`, 8), albums: [], hasMore: false, excludedCount: 0 },
+      fetchedAt: now,
+      expiresAt: future,
+    });
+    discoveryCache.store.set(`disc:charts:${lang}`, {
+      value: { items: makeSongsForLang(lang, `ch-${lang}`, 8), excludedCount: 0 },
+      fetchedAt: now,
+      expiresAt: future,
+    });
+    discoveryCache.store.set(`disc:popular_artists:v2:${lang}`, {
+      value: [
+        { id: `${lang}-a1`, name: `${lang} A1`, artworkUrl: '', language: lang },
+        { id: `${lang}-a2`, name: `${lang} A2`, artworkUrl: '', language: lang },
+      ],
+      fetchedAt: now,
+      expiresAt: future,
+    });
+  }
+
+  const multiRes = await getShelves({
+    langs: ['malayalam', 'telugu'],
+    userId: null,
+    userHistory: [],
+    likedSongs: [],
+  });
+  assert.deepEqual(multiRes.languages, ['malayalam', 'telugu']);
+  const trending = multiRes.shelves.find((s) => s.name === 'trending');
+  assert.ok(trending);
+  assert.ok(trending.tracks.some((t) => t.language === 'malayalam'));
+  assert.ok(trending.tracks.some((t) => t.language === 'telugu'));
+  assert.equal(
+    trending.tracks.every((t) => t.language === 'malayalam' || t.language === 'telugu'),
+    true,
+  );
 });
 
 async function run() {

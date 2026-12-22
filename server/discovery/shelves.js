@@ -15,7 +15,10 @@ const { resolveBatchArtwork } = require('./art');
 const {
   KNOWN_LANGUAGES,
   normalizeLang,
+  normalizeLangList,
+  formatLangsKey,
   filterStrictLanguage,
+  filterStrictLanguages,
   rankPickedForYou,
   rankTrending,
   filterAndRankNewReleases,
@@ -46,9 +49,12 @@ function inferTrackLanguage(track, langHintMap = null) {
   return '';
 }
 
-async function getLanguageBaseCatalog(normLang) {
-  if (normLang === 'all') {
-    const parts = await Promise.all(ALL_LANGS.map((l) => getLanguageBaseCatalog(l)));
+async function getLanguageBaseCatalog(langOrLangs) {
+  const langList = normalizeLangList(langOrLangs);
+  const isSingleAll = langList.length === 1 && langList[0] === 'all';
+  if (isSingleAll || langList.length > 1) {
+    const targetList = isSingleAll ? ALL_LANGS : langList;
+    const parts = await Promise.all(targetList.map((l) => getLanguageBaseCatalog([l])));
     const interleaveUnique = (lists) => {
       const seen = new Set();
       const out = [];
@@ -68,7 +74,7 @@ async function getLanguageBaseCatalog(normLang) {
     const mergedNewSongs = interleaveUnique(parts.map((p) => p.newReleaseSongs));
     const mergedNewAlbums = interleaveUnique(parts.map((p) => p.newReleaseAlbums));
     const mergedCharts = interleaveUnique(parts.map((p) => p.chartSongs));
-    const mergedArtists = await getPopularArtistsForLanguage('all');
+    const mergedArtists = await getPopularArtistsForLanguage(langList);
     return {
       trending: mergedTrending,
       newReleaseSongs: mergedNewSongs,
@@ -76,10 +82,12 @@ async function getLanguageBaseCatalog(normLang) {
       newReleasesHasMore: parts.some((p) => p.newReleasesHasMore),
       chartSongs: mergedCharts,
       popularArtists: mergedArtists.slice(0, 16),
-      excludedByLanguage: 0,
+      excludedByLanguage: parts.reduce((acc, p) => acc + (p.excludedByLanguage || 0), 0),
       fetchedAt: Math.max(...parts.map((p) => p.fetchedAt)),
     };
   }
+
+  const normLang = langList[0] || 'malayalam';
 
   // Parallel cached building blocks with language-specific TTLs & stale-if-error
   const [launchRes, trendingRes, newRelRes, chartsRes, popularArtists] = await Promise.all([
@@ -202,6 +210,7 @@ async function getLanguageBaseCatalog(normLang) {
 
 async function buildPickedForYou({
   normLang,
+  targetLangs,
   userId,
   userHistory = [],
   likedSongs = [],
@@ -213,6 +222,11 @@ async function buildPickedForYou({
   baseCatalog,
   dbOffline = false,
 }) {
+  const langList = normalizeLangList(targetLangs || normLang);
+  const langsKey = formatLangsKey(langList);
+  const isAll = langList.length === 1 && langList[0] === 'all';
+  const langSet = new Set(langList);
+
   const seeds = [];
   const seenSeedIds = new Set();
   const candidates = [...userHistory, ...likedSongs, ...eventSeeds, ...playlistTracks].map((t) => ({
@@ -222,7 +236,7 @@ async function buildPickedForYou({
 
   for (const t of candidates) {
     if (!t || !t.id || excludedIds.has(t.id) || seenSeedIds.has(t.id)) continue;
-    if (normLang !== 'all' && String(t.language || '').toLowerCase() !== normLang) continue;
+    if (!isAll && !langSet.has(String(t.language || '').toLowerCase())) continue;
     seenSeedIds.add(t.id);
     seeds.push(t);
     if (seeds.length >= 6) break;
@@ -234,6 +248,11 @@ async function buildPickedForYou({
       baseCatalog.chartSongs.length >= 16
         ? rankPickedForYou({ candidates: baseCatalog.chartSongs.slice(0, 24), limit: 20 })
         : baseCatalog.trending;
+    const labelStr = isAll
+      ? 'across languages'
+      : langList.length > 1
+        ? 'in your languages'
+        : `in ${langList[0]}`;
     return {
       isFallbackTrending: true,
       isPersonalized: false,
@@ -245,7 +264,7 @@ async function buildPickedForYou({
           : 'Public picks — sign in and listen to personalize',
       items: fallbackPool.slice(0, 20).map((t) => ({
         ...t,
-        rankReason: normLang === 'all' ? 'Popular across languages' : `Top picks in ${normLang}`,
+        rankReason: isAll ? 'Popular across languages' : `Top picks ${labelStr}`,
       })),
     };
   }
@@ -264,7 +283,7 @@ async function buildPickedForYou({
     .digest('hex')
     .slice(0, 12);
 
-  const cacheKey = `disc:sugg:${userId}:${normLang}:${signalDigest}`;
+  const cacheKey = `disc:sugg:${userId}:${langsKey}:${signalDigest}`;
   const res = await discoveryCache.getOrFetch(
     cacheKey,
     SUGGESTIONS_TTL_MS,
@@ -276,17 +295,18 @@ async function buildPickedForYou({
       // Same-artist & similar-artist top songs + same-album songs + co-listening
       const seedTasks = [];
       for (const seed of seeds) {
+        const seedLang = seed.language || (isAll ? 'malayalam' : langList[0]);
         const primaryArtist = String(seed.artist || '').split(/[,&]/)[0]?.trim();
         if (primaryArtist && !seenArtists.has(primaryArtist.toLowerCase())) {
           seenArtists.add(primaryArtist.toLowerCase());
           seedTasks.push(
             (async () => {
-              const artistId = seed.artistIds?.[0] || (await searchArtistByName(primaryArtist, normLang));
+              const artistId = seed.artistIds?.[0] || (await searchArtistByName(primaryArtist, seedLang));
               if (!artistId) return [];
-              const { topSongs, similarArtists } = await fetchArtistTopSongs(artistId, normLang);
+              const { topSongs, similarArtists } = await fetchArtistTopSongs(artistId, seedLang);
               const simSongs = [];
               if (similarArtists[0]?.id) {
-                const sim = await fetchArtistTopSongs(similarArtists[0].id, normLang);
+                const sim = await fetchArtistTopSongs(similarArtists[0].id, seedLang);
                 simSongs.push(...sim.topSongs.slice(0, 6));
               }
               return [...topSongs.slice(0, 10), ...simSongs];
@@ -296,7 +316,7 @@ async function buildPickedForYou({
         if (seed.albumId && !seenAlbumIds.has(seed.albumId)) {
           seenAlbumIds.add(seed.albumId);
           seedTasks.push(
-            fetchAlbumSongs(seed.albumId, normLang, 'jiosaavn:same_album').then((r) => r.songs.slice(0, 5)),
+            fetchAlbumSongs(seed.albumId, seedLang, 'jiosaavn:same_album').then((r) => r.songs.slice(0, 5)),
           );
         }
       }
@@ -305,7 +325,7 @@ async function buildPickedForYou({
         Promise.allSettled(seedTasks),
         getCoListeningTracks(
           seeds.map((s) => s.id),
-          normLang,
+          isAll ? 'all' : langList[0],
           userId,
         ),
         userSkipMap ? Promise.resolve(userSkipMap) : getUserSkipMap(userId),
@@ -321,7 +341,7 @@ async function buildPickedForYou({
         candidatePool.push(...baseCatalog.chartSongs.slice(0, 15));
       }
 
-      const strict = filterStrictLanguage(candidatePool, normLang);
+      const strict = filterStrictLanguages(candidatePool, langList);
       const { unique } = dedupeTracks(strict.kept.filter((t) => !excludedIds.has(t.id)));
       const resolved = await resolveBatchArtwork(unique.slice(0, 32));
       const ranked = rankPickedForYou({
@@ -350,6 +370,7 @@ async function buildPickedForYou({
 
 function buildShelvesCollection({
   normLang,
+  targetLangs,
   base,
   userId,
   userHistory = [],
@@ -360,10 +381,11 @@ function buildShelvesCollection({
   picked,
   dbOffline = false,
 }) {
+  const langList = normalizeLangList(targetLangs || normLang);
   const langHintMap = userSignals?.trackLangMap || null;
 
-  // User-only Continue Listening (strictly filtered by language and exclusions)
-  const historyFiltered = filterStrictLanguage(
+  // User-only Continue Listening (strictly filtered by selected languages and exclusions)
+  const historyFiltered = filterStrictLanguages(
     (userHistory || [])
       .filter((t) => t?.id && !excludedIds.has(t.id))
       .map((t) => ({
@@ -373,7 +395,7 @@ function buildShelvesCollection({
         fetchedAt: t.fetchedAt || Date.now(),
         rankReason: 'Recently played',
       })),
-    normLang,
+    langList,
   );
 
   // Strictly user-scoped Your Most Played (NEVER mixed with public charts)
@@ -385,12 +407,17 @@ function buildShelvesCollection({
         limit: 24,
       })
     : [];
-  const mostPlayedFiltered = filterStrictLanguage(mostPlayedAll, normLang);
+  const mostPlayedFiltered = filterStrictLanguages(mostPlayedAll, langList);
 
   // Public Top Charts (strictly non-personalized benchmark)
   const topChartsAll = rankMostListened(base.chartSongs, { limit: 24 });
 
-  const langLabel = normLang === 'all' ? 'All Languages' : normLang.charAt(0).toUpperCase() + normLang.slice(1);
+  const langLabel =
+    langList.length === 1 && langList[0] === 'all'
+      ? 'All Languages'
+      : langList.length > 1
+        ? langList.map((l) => l.charAt(0).toUpperCase() + l.slice(1)).join(' · ')
+        : langList[0].charAt(0).toUpperCase() + langList[0].slice(1);
   const rawShelves = [
     {
       name: 'pickedForYou',
@@ -491,6 +518,7 @@ function buildShelvesCollection({
  */
 async function getShelves({
   lang = 'malayalam',
+  langs = null,
   name = '',
   userId = null,
   userHistory = [],
@@ -500,15 +528,17 @@ async function getShelves({
   userSignals = null,
   dbOffline = false,
 } = {}) {
-  const normLang = normalizeLang(lang);
+  const langList = normalizeLangList(langs || lang);
+  const langsKey = formatLangsKey(langList);
   const excludedIds = new Set((excludedTrackIds || []).map(String));
-  const base = await getLanguageBaseCatalog(normLang);
+  const base = await getLanguageBaseCatalog(langList);
 
   const langHintMap = userSignals?.trackLangMap || null;
 
   // Build Picked for you
   const picked = await buildPickedForYou({
-    normLang,
+    normLang: langsKey,
+    targetLangs: langList,
     userId,
     userHistory,
     likedSongs,
@@ -523,7 +553,8 @@ async function getShelves({
 
   // Resolve artwork on visible personalized history & yourMostPlayed tracks cleanly
   const { visibleShelves, excludedHistoryCount } = buildShelvesCollection({
-    normLang,
+    normLang: langsKey,
+    targetLangs: langList,
     base,
     userId,
     userHistory,
@@ -565,7 +596,8 @@ async function getShelves({
     userSignals?.latestEventMs || 0,
   );
   return {
-    language: normLang,
+    language: langsKey,
+    languages: langList,
     updatedAt,
     fetchedAt: updatedAt,
     ttlSec: 900,
@@ -584,6 +616,7 @@ async function getShelves({
  */
 async function getMoreShelfItems({
   lang = 'malayalam',
+  langs = null,
   shelf = 'newReleases',
   cursor = '2',
   excludeIds = [],
@@ -595,16 +628,18 @@ async function getMoreShelfItems({
   userSignals = null,
   dbOffline = false,
 } = {}) {
-  const normLang = normalizeLang(lang);
+  const langList = normalizeLangList(langs || lang);
+  const langsKey = formatLangsKey(langList);
   const shelfName = String(shelf || '').trim();
   const seenIds = new Set((excludeIds || []).map(String).filter(Boolean));
   const seenClusters = new Set();
   const userExcludedIds = new Set((excludedTrackIds || []).map(String));
-  const base = await getLanguageBaseCatalog(normLang);
+  const base = await getLanguageBaseCatalog(langList);
 
   // Build reference shelves so initial clusters are also tracked against duplicates
   const picked = await buildPickedForYou({
-    normLang,
+    normLang: langsKey,
+    targetLangs: langList,
     userId,
     userHistory,
     likedSongs,
@@ -617,7 +652,8 @@ async function getMoreShelfItems({
     dbOffline,
   });
   const { visibleShelves } = buildShelvesCollection({
-    normLang,
+    normLang: langsKey,
+    targetLangs: langList,
     base,
     userId,
     userHistory,
@@ -661,9 +697,11 @@ async function getMoreShelfItems({
     let pageSongs = [];
     let hasMoreUpstream = false;
 
-    if (normLang === 'all') {
+    const isSingleAll = langList.length === 1 && langList[0] === 'all';
+    if (isSingleAll || langList.length > 1) {
+      const targetList = isSingleAll ? ALL_LANGS : langList;
       const results = await Promise.all(
-        ALL_LANGS.map((l) =>
+        targetList.map((l) =>
           discoveryCache.getOrFetch(
             `disc:newreleases:${l}:p${pageNum}`,
             NEW_RELEASES_TTL_MS,
@@ -687,12 +725,13 @@ async function getMoreShelfItems({
         }
       }
     } else {
+      const singleLang = langList[0] || 'malayalam';
       const pageRes = await discoveryCache.getOrFetch(
-        `disc:newreleases:${normLang}:p${pageNum}`,
+        `disc:newreleases:${singleLang}:p${pageNum}`,
         NEW_RELEASES_TTL_MS,
         async () => {
-          const res = await fetchNewReleasesPage(normLang, pageNum, null);
-          const strict = filterStrictLanguage(res.songs, normLang);
+          const res = await fetchNewReleasesPage(singleLang, pageNum, null);
+          const strict = filterStrictLanguage(res.songs, singleLang);
           const ranked = filterAndRankNewReleases(strict.kept, Date.now(), { limit: 30 });
           const resolved = await resolveBatchArtwork(ranked);
           return { songs: resolved, hasMore: res.hasMore };
@@ -707,7 +746,8 @@ async function getMoreShelfItems({
     const hasMore = Boolean(hasMoreUpstream && pageNum < 6);
     return {
       shelf: shelfName,
-      language: normLang,
+      language: langsKey,
+      languages: langList,
       items,
       nextCursor: hasMore ? String(pageNum + 1) : null,
       hasMore,
@@ -721,7 +761,8 @@ async function getMoreShelfItems({
   if (!targetShelf) {
     return {
       shelf: shelfName,
-      language: normLang,
+      language: langsKey,
+      languages: langList,
       items: [],
       nextCursor: null,
       hasMore: false,
@@ -743,7 +784,8 @@ async function getMoreShelfItems({
 
   return {
     shelf: shelfName,
-    language: normLang,
+    language: langsKey,
+    languages: langList,
     items: resolvedItems,
     nextCursor: hasMore ? String(offset + INITIAL_SHELF_LIMIT) : null,
     hasMore,

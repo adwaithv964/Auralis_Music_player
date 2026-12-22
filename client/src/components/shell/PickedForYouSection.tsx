@@ -1,4 +1,5 @@
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
+import { formatMusicLanguagesParam, normalizeMusicLanguages } from '../../config/musicLanguages';
 import { onRecRecomputeTrigger } from '../../recs/listenTracker';
 import { usePlayerStore, useUiStore } from '../../stores';
 import styles from '../../pages/Pages.module.css';
@@ -54,11 +55,12 @@ class PickedForYouErrorBoundary extends Component<ErrorBoundaryProps, ErrorBound
 }
 
 interface PickedForYouSectionProps {
-  language: string;
+  language: string | string[];
 }
 
 function PickedForYouInner({ language }: PickedForYouSectionProps) {
-  const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+  const langsList = normalizeMusicLanguages(language);
+  const normLang = formatMusicLanguagesParam(langsList);
   const pickedResult = useUiStore((s) => s.pickedResult);
   const pickedPending = useUiStore((s) => s.pickedPending);
   const pickedLoading = useUiStore((s) => s.pickedLoading);
@@ -274,7 +276,7 @@ function PickedForYouInner({ language }: PickedForYouSectionProps) {
 
 export function PickedForYouSection({ language }: PickedForYouSectionProps) {
   const loadPickedForYou = useUiStore((s) => s.loadPickedForYou);
-  const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+  const normLang = formatMusicLanguagesParam(normalizeMusicLanguages(language));
   return (
     <PickedForYouErrorBoundary onRetry={() => void loadPickedForYou(normLang, { force: true })}>
       <PickedForYouInner language={normLang} />

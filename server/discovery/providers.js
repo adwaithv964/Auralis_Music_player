@@ -287,10 +287,21 @@ async function fetchNewReleases(language = 'malayalam', launchData = null) {
 
 async function fetchChartSongs(language = 'malayalam', launchData = null) {
   const fetchedAt = Date.now();
-  const chartId =
+  let chartId =
     LANGUAGE_CHART_PLAYLISTS[language] ||
     launchData?.charts?.find((c) => c.title?.toLowerCase().includes(language))?.id ||
-    launchData?.charts?.[0]?.id;
+    '';
+
+  if (!chartId) {
+    // Dynamic playlist lookup for languages without a pinned chart playlist ID (e.g. Telugu, Kannada, Punjabi)
+    const searchUrl = `https://www.jiosaavn.com/api.php?__call=search.getPlaylistResults&q=${encodeURIComponent(`${language} superhits top 50`)}&n=5&p=1&_format=json&_marker=0&api_version=4`;
+    const searchData = await fetchSaavnQueued(searchUrl, { language, allowGatewayFallback: true }).catch(() => null);
+    const results = Array.isArray(searchData?.results) ? searchData.results : [];
+    const matched =
+      results.find((p) => String(p?.language || p?.more_info?.language || '').toLowerCase() === language) ||
+      results[0];
+    chartId = String(matched?.id || launchData?.charts?.[0]?.id || '').trim();
+  }
   if (!chartId) return [];
 
   const url = `https://www.jiosaavn.com/api.php?__call=playlist.getDetails&listid=${encodeURIComponent(chartId)}&_format=json&_marker=0&api_version=4`;

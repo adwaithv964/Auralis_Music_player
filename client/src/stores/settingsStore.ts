@@ -1,4 +1,8 @@
 import { create } from 'zustand';
+import {
+  formatMusicLanguageLabel,
+  normalizeMusicLanguages,
+} from '../config/musicLanguages';
 import { saveSettingsToDb } from '../persistence/db';
 import type { MigratedLegacySettings } from '../persistence/migrate';
 import { api } from '../services/api';
@@ -75,6 +79,9 @@ export interface SettingsState {
   defaultRightPanel: DefaultRightPanelMode;
   defaultSidebarCollapsed: boolean;
   language: string;
+  musicLanguages: string[];
+  musicLanguagesSet: boolean;
+  settingsHydrated: boolean;
   historyPaused: boolean;
   volume: number;
   muted: boolean;
@@ -164,6 +171,8 @@ interface PersistedAppearance {
   defaultRightPanel?: DefaultRightPanelMode;
   defaultSidebarCollapsed?: boolean;
   language?: string;
+  musicLanguages?: string[];
+  musicLanguagesSet?: boolean;
   historyPaused?: boolean;
 }
 
@@ -203,6 +212,8 @@ function writeAppearanceToLs(ownerId: string | null, st: SettingsState): void {
       defaultRightPanel: st.defaultRightPanel,
       defaultSidebarCollapsed: st.defaultSidebarCollapsed,
       language: st.language,
+      musicLanguages: st.musicLanguages,
+      musicLanguagesSet: st.musicLanguagesSet,
       historyPaused: st.historyPaused,
     };
     localStorage.setItem(key, JSON.stringify(payload));
@@ -216,6 +227,11 @@ const VALID_LANGUAGES: Record<string, string> = {
   tamil: 'Tamil',
   hindi: 'Hindi',
   english: 'English',
+  telugu: 'Telugu',
+  kannada: 'Kannada',
+  punjabi: 'Punjabi',
+  bengali: 'Bengali',
+  marathi: 'Marathi',
   all: 'All',
 };
 
@@ -251,6 +267,9 @@ const DEFAULT_SETTINGS_VALUES = {
   defaultRightPanel: 'now' as DefaultRightPanelMode,
   defaultSidebarCollapsed: false,
   language: 'Malayalam',
+  musicLanguages: ['malayalam'] as string[],
+  musicLanguagesSet: false,
+  settingsHydrated: false,
   historyPaused: false,
   volume: 62,
   muted: false,
@@ -272,6 +291,16 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   updateSettings: (partial) => {
     set((state) => {
       const next = { ...state, ...partial };
+      if (partial.musicLanguages !== undefined) {
+        const normalized = normalizeMusicLanguages(partial.musicLanguages);
+        next.musicLanguages = normalized;
+        if (partial.language === undefined) {
+          next.language =
+            normalized.length === 1 ? formatMusicLanguageLabel(normalized[0]!) : 'All';
+        }
+      } else if (partial.language !== undefined) {
+        next.musicLanguages = normalizeMusicLanguages(partial.language);
+      }
       if (partial.accentMode !== undefined) {
         next.useAlbumTint = partial.accentMode === 'artwork';
       } else if (partial.useAlbumTint !== undefined) {
@@ -294,7 +323,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     if (st.activeOwnerId.startsWith('user:')) {
       const remotePatch: Record<string, unknown> = {};
       if (partial.theme !== undefined) remotePatch.theme = st.theme;
-      if (partial.language !== undefined) remotePatch.language = st.language;
+      if (partial.language !== undefined || partial.musicLanguages !== undefined) {
+        remotePatch.language = st.language;
+      }
+      if (partial.musicLanguages !== undefined) {
+        remotePatch.musicLanguages = st.musicLanguages;
+      }
+      if (partial.musicLanguagesSet !== undefined) {
+        remotePatch.musicLanguagesSet = st.musicLanguagesSet;
+      }
       if (partial.historyPaused !== undefined) remotePatch.historyPaused = st.historyPaused;
       if (partial.volume !== undefined) remotePatch.volume = st.volume;
       if (partial.crossfadeSec !== undefined) remotePatch.crossfade = st.crossfadeSec;
@@ -415,6 +452,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       defaultRightPanel: saved.defaultRightPanel ?? DEFAULT_SETTINGS_VALUES.defaultRightPanel,
       defaultSidebarCollapsed: saved.defaultSidebarCollapsed ?? DEFAULT_SETTINGS_VALUES.defaultSidebarCollapsed,
       language: saved.language ?? DEFAULT_SETTINGS_VALUES.language,
+      musicLanguages:
+        Array.isArray(saved.musicLanguages) && saved.musicLanguages.length > 0
+          ? normalizeMusicLanguages(saved.musicLanguages)
+          : normalizeMusicLanguages(saved.language ?? DEFAULT_SETTINGS_VALUES.language),
+      musicLanguagesSet: Boolean(saved.musicLanguagesSet),
+      settingsHydrated: false,
       historyPaused: saved.historyPaused ?? DEFAULT_SETTINGS_VALUES.historyPaused,
     }));
   },
@@ -452,6 +495,25 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
           : state.theme);
       const remoteLang = normalizeUiLanguage(mongoPrefs?.language);
       const language = savedLs.language || remoteLang || state.language;
+
+      const remoteMusicLangs =
+        Array.isArray(mongoPrefs?.musicLanguages) && mongoPrefs.musicLanguages.length > 0
+          ? normalizeMusicLanguages(mongoPrefs.musicLanguages)
+          : null;
+      const lsMusicLangs =
+        Array.isArray(savedLs.musicLanguages) && savedLs.musicLanguages.length > 0
+          ? normalizeMusicLanguages(savedLs.musicLanguages)
+          : null;
+      const musicLanguagesSet = Boolean(
+        savedLs.musicLanguagesSet || mongoPrefs?.musicLanguagesSet,
+      );
+      const musicLanguages =
+        (savedLs.musicLanguagesSet ? lsMusicLangs : null) ??
+        remoteMusicLangs ??
+        lsMusicLangs ??
+        normalizeMusicLanguages(language);
+      const syncedLanguage =
+        musicLanguages.length === 1 ? formatMusicLanguageLabel(musicLanguages[0]!) : 'All';
       const historyPaused =
         savedLs.historyPaused ??
         (typeof mongoPrefs?.historyPaused === 'boolean' ? mongoPrefs.historyPaused : state.historyPaused);
@@ -483,7 +545,10 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         theme,
         accentMode,
         useAlbumTint,
-        language,
+        language: syncedLanguage,
+        musicLanguages,
+        musicLanguagesSet,
+        settingsHydrated: true,
         historyPaused,
         volume,
         crossfadeSec,

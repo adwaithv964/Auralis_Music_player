@@ -1,7 +1,17 @@
 const { normalizeBasic } = require('../search/phonetic');
 const { cleanTitle, clusterKey, detectVariant, filmFromTitle, isCompilationAlbum } = require('./dedupe');
 
-const KNOWN_LANGUAGES = new Set(['malayalam', 'tamil', 'hindi', 'english']);
+const KNOWN_LANGUAGES = new Set([
+  'malayalam',
+  'tamil',
+  'hindi',
+  'english',
+  'telugu',
+  'kannada',
+  'punjabi',
+  'bengali',
+  'marathi',
+]);
 const DAY_MS = 86400000;
 const HALF_LIFE_DAYS = 14;
 
@@ -11,26 +21,60 @@ function normalizeLang(lang = 'malayalam') {
   return clean;
 }
 
+function normalizeLangList(langs, fallbackLang = 'malayalam') {
+  const rawList = Array.isArray(langs)
+    ? langs
+    : typeof langs === 'string'
+      ? langs.split(',')
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of rawList) {
+    const clean = String(item || '').trim().toLowerCase();
+    if (!clean) continue;
+    if (clean === 'all' || clean === 'any') return ['all'];
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  if (out.length === 0) {
+    return [normalizeLang(fallbackLang)];
+  }
+  return out;
+}
+
+function formatLangsKey(langs) {
+  const list = normalizeLangList(langs);
+  if (list.length === 1) return list[0];
+  return [...list].sort().join(',');
+}
+
 /**
  * Strict language filter applied inside the Discovery Engine BEFORE ranking.
- * Unknown-language items are excluded when a specific language is selected.
+ * Unknown-language items are excluded when specific language(s) are selected.
  */
-function filterStrictLanguage(items, targetLang, getLang = (item) => item.language) {
-  const normTarget = normalizeLang(targetLang);
-  if (normTarget === 'all') {
+function filterStrictLanguages(items, targetLangs, getLang = (item) => item.language) {
+  const list = normalizeLangList(targetLangs);
+  if (list.length === 1 && list[0] === 'all') {
     return { kept: items.slice(), excludedCount: 0 };
   }
+  const targetSet = new Set(list);
   const kept = [];
   let excludedCount = 0;
   for (const item of items) {
     const itemLang = String(getLang(item) || '').trim().toLowerCase();
-    if (!itemLang || itemLang === 'unknown' || itemLang !== normTarget) {
+    if (!itemLang || itemLang === 'unknown' || !targetSet.has(itemLang)) {
       excludedCount += 1;
     } else {
       kept.push(item);
     }
   }
   return { kept, excludedCount };
+}
+
+function filterStrictLanguage(items, targetLang, getLang = (item) => item.language) {
+  return filterStrictLanguages(items, [targetLang], getLang);
 }
 
 function expDecayDays(ts, nowMs = Date.now(), halfLifeDays = HALF_LIFE_DAYS) {
@@ -318,7 +362,10 @@ function rankMostListened(chartTracks, { limit = 24 } = {}) {
 module.exports = {
   KNOWN_LANGUAGES,
   normalizeLang,
+  normalizeLangList,
+  formatLangsKey,
   filterStrictLanguage,
+  filterStrictLanguages,
   expDecayDays,
   mmrDiversify,
   rankPickedForYou,

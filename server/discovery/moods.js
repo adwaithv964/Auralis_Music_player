@@ -3,7 +3,7 @@ const { normalizeBasic } = require('../search/phonetic');
 const { discoveryCache } = require('./cache');
 const { resolveCuratedArtist } = require('./artists');
 const { baseTitle, cleanTitle, isCompilationAlbum } = require('./dedupe');
-const { MOODS_CONFIG, VALID_MOOD_IDS } = require('./moods.config');
+const { MOODS_CONFIG, VALID_MOOD_IDS, getMoodConfig } = require('./moods.config');
 const {
   fetchArtistTopSongs,
   fetchSaavnQueued,
@@ -11,7 +11,7 @@ const {
   normalizeSongItem,
   upgradeImage,
 } = require('./providers');
-const { KNOWN_LANGUAGES, normalizeLang } = require('./rank');
+const { KNOWN_LANGUAGES, normalizeLang, normalizeLangList, formatLangsKey } = require('./rank');
 
 const MOOD_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const ALL_LANGS = ['malayalam', 'tamil', 'hindi', 'english'];
@@ -77,21 +77,28 @@ function normalizeArtworkKey(url = '') {
 
 function cleanAndFilterMoodSongs(
   candidates = [],
-  { targetLang, cfg, limit = 20 },
+  { targetLang, targetLangs, cfg, limit = 20 },
 ) {
   const seenTitles = new Set();
   const seenCovers = new Set();
   const albumCounts = new Map();
   const kept = [];
+  const allowedLangs = targetLangs
+    ? normalizeLangList(targetLangs)
+    : targetLang
+      ? [normalizeLang(targetLang)]
+      : ['all'];
+  const isAllLangs = allowedLangs.length === 1 && allowedLangs[0] === 'all';
+  const allowedSet = new Set(allowedLangs);
 
   for (const rawSong of candidates) {
     if (!rawSong || !rawSong.id) continue;
 
     // 1. Strict language match
     const sLang = String(rawSong.language || '').trim().toLowerCase();
-    if (targetLang === 'all') {
+    if (isAllLangs) {
       if (!KNOWN_LANGUAGES.has(sLang)) continue;
-    } else if (sLang !== targetLang) {
+    } else if (!allowedSet.has(sLang)) {
       continue;
     }
 
@@ -204,7 +211,7 @@ async function fetchPlaylistSongs(playlistMeta, language, { signal } = {}) {
 }
 
 async function buildSingleLanguageMood(normLang, normMood, { signal, force = false } = {}) {
-  const cfg = MOODS_CONFIG[normLang]?.[normMood];
+  const cfg = MOODS_CONFIG[normLang]?.[normMood] || getMoodConfig(normLang, normMood);
   if (!cfg) {
     return {
       language: normLang,
@@ -291,15 +298,17 @@ async function buildSingleLanguageMood(normLang, normMood, { signal, force = fal
 }
 
 /**
- * Public entry point for curated mood shelves (supports Malayalam, Tamil, Hindi, English, and All).
+ * Public entry point for curated mood shelves (supports single, multi-select, and All languages).
  */
-async function fetchMoodTracks({ lang = 'malayalam', mood = '', signal, force = false } = {}) {
-  const normLang = normalizeLang(lang);
+async function fetchMoodTracks({ lang = 'malayalam', langs = null, mood = '', signal, force = false } = {}) {
+  const langList = normalizeLangList(langs || lang);
+  const langsKey = formatLangsKey(langList);
   const normMood = String(mood || '').trim().toLowerCase();
 
   if (!VALID_MOOD_IDS.has(normMood)) {
     return {
-      language: normLang,
+      language: langsKey,
+      languages: langList,
       mood: normMood,
       tracks: [],
       fetchedAt: Date.now(),
@@ -307,14 +316,18 @@ async function fetchMoodTracks({ lang = 'malayalam', mood = '', signal, force = 
     };
   }
 
-  if (normLang === 'all') {
-    const cacheKey = `disc:mood:v2:all:${normMood}`;
+  const isSingleAll = langList.length === 1 && langList[0] === 'all';
+  const isMulti = langList.length > 1;
+
+  if (isSingleAll || isMulti) {
+    const targetLanguages = isSingleAll ? ALL_LANGS : langList;
+    const cacheKey = `disc:mood:v2:${langsKey}:${normMood}`;
     const cached = await discoveryCache.getOrFetch(
       cacheKey,
       MOOD_CACHE_TTL_MS,
       async () => {
         const parts = await Promise.all(
-          ALL_LANGS.map((l) => buildSingleLanguageMood(l, normMood, { signal, force })),
+          targetLanguages.map((l) => buildSingleLanguageMood(l, normMood, { signal, force })),
         );
         throwIfAborted(signal);
         // Interleave language tracks cleanly with no duplicate titles or covers
@@ -326,15 +339,16 @@ async function fetchMoodTracks({ lang = 'malayalam', mood = '', signal, force = 
           }
         }
         const merged = cleanAndFilterMoodSongs(interleaved, {
-          targetLang: 'all',
+          targetLangs: isSingleAll ? ['all'] : targetLanguages,
           cfg: {
             yearRange: normMood === '90s' ? [1990, 1999] : undefined,
             excludeKeywords: [],
           },
-          limit: 20,
+          limit: 24,
         });
         return {
-          language: 'all',
+          language: langsKey,
+          languages: langList,
           mood: normMood,
           tracks: merged,
           fetchedAt: Date.now(),
@@ -345,7 +359,8 @@ async function fetchMoodTracks({ lang = 'malayalam', mood = '', signal, force = 
 
     const val = cached?.value;
     return {
-      language: 'all',
+      language: langsKey,
+      languages: langList,
       mood: normMood,
       tracks: val?.tracks || [],
       fetchedAt: val?.fetchedAt || Date.now(),
@@ -353,9 +368,11 @@ async function fetchMoodTracks({ lang = 'malayalam', mood = '', signal, force = 
     };
   }
 
-  const res = await buildSingleLanguageMood(normLang, normMood, { signal, force });
+  const singleLang = langList[0] || 'malayalam';
+  const res = await buildSingleLanguageMood(singleLang, normMood, { signal, force });
   return {
-    language: normLang,
+    language: singleLang,
+    languages: [singleLang],
     mood: normMood,
     tracks: res.tracks || [],
     fetchedAt: res.fetchedAt || Date.now(),

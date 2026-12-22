@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { cleanArtistImage } = require('./artists.js');
 const { cleanAndFilterMoodSongs, is90sPlaylistTitle } = require('./moods.js');
-const { MOODS_CONFIG } = require('./moods.config.js');
+const { MOODS_CONFIG, getMoodConfig } = require('./moods.config.js');
 const { upgradeImage, isPlaceholderImage } = require('./providers.js');
 
 const tests = [];
@@ -172,6 +172,57 @@ test('90s Classics keeps yearless songs only when from a 90s-specific playlist a
     ['y94', 'no-year-90s'],
   );
   assert.equal(cleaned[0].year, '1994');
+});
+
+test('multi-language moods filter to selected languages and support Telugu/Kannada/Punjabi configs', () => {
+  assert.ok(getMoodConfig('telugu', 'romantic')?.playlistQueries.length);
+  assert.ok(getMoodConfig('kannada', 'mass')?.playlistQueries.length);
+  assert.ok(getMoodConfig('punjabi', 'melody')?.playlistQueries.length);
+
+  const candidates = [
+    {
+      id: 'ml-1',
+      title: 'Malayalam Song',
+      artist: 'Artist M',
+      album: 'Film M',
+      albumId: 'alb-m',
+      language: 'malayalam',
+      artworkUrl: 'https://c.saavncdn.com/1/m_150x150.jpg',
+      playCount: 5000,
+      year: '2025',
+    },
+    {
+      id: 'te-1',
+      title: 'Telugu Song',
+      artist: 'Artist T',
+      album: 'Film T',
+      albumId: 'alb-t',
+      language: 'telugu',
+      artworkUrl: 'https://c.saavncdn.com/2/t_150x150.jpg',
+      playCount: 6000,
+      year: '2025',
+    },
+    {
+      id: 'hi-1',
+      title: 'Hindi Song',
+      artist: 'Artist H',
+      album: 'Film H',
+      albumId: 'alb-h',
+      language: 'hindi',
+      artworkUrl: 'https://c.saavncdn.com/3/h_150x150.jpg',
+      playCount: 9000,
+      year: '2025',
+    },
+  ];
+  const cleaned = cleanAndFilterMoodSongs(candidates, {
+    targetLangs: ['malayalam', 'telugu'],
+    cfg: { excludeKeywords: [] },
+    limit: 20,
+  });
+  assert.deepEqual(
+    cleaned.map((t) => t.id),
+    ['te-1', 'ml-1'],
+  );
 });
 
 async function run() {

@@ -5,19 +5,17 @@ import { ChevronLeftIcon, ChevronRightIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackCard } from '../components/ui/TrackCard';
 import { MOODS } from '../config/moods.config';
+import {
+  formatMusicLanguageLabel,
+  formatMusicLanguagesHeading,
+  formatMusicLanguagesParam,
+  normalizeMusicLanguages,
+} from '../config/musicLanguages';
 import type { Track } from '../providers/schemas';
 import { useLibraryStore, usePlayerStore, useSettingsStore, useUiStore, type ShelfPaginationState } from '../stores';
 import { cachePopularArtists } from '../utils/artistCache';
 import { artThumb, cleanTrackTitle, resolveTrackArtwork } from '../utils/artwork';
 import styles from './Pages.module.css';
-
-const LANGUAGES = [
-  { id: 'Malayalam', label: 'Malayalam' },
-  { id: 'Tamil', label: 'Tamil' },
-  { id: 'Hindi', label: 'Hindi' },
-  { id: 'English', label: 'English' },
-  { id: 'All', label: 'All' },
-] as const;
 
 interface ShelfSectionProps {
   shelfName?: string;
@@ -181,12 +179,13 @@ function ShelfSection({
 }
 
 export function HomePage() {
-  const language = useSettingsStore((s) => s.language);
-  const updateSettings = useSettingsStore((s) => s.updateSettings);
+  const musicLanguages = useSettingsStore((s) => s.musicLanguages);
+  const [focusLang, setFocusLang] = useState<string | null>(null);
 
   const mood = useUiStore((s) => s.mood);
   const setMood = useUiStore((s) => s.setMood);
   const loadHomeData = useUiStore((s) => s.loadHomeData);
+  const loadPickedForYou = useUiStore((s) => s.loadPickedForYou);
   const loadMoreShelf = useUiStore((s) => s.loadMoreShelf);
   const loadMoreHomeExplore = useUiStore((s) => s.loadMoreHomeExplore);
   const shelvesData = useUiStore((s) => s.shelvesData);
@@ -206,9 +205,26 @@ export function HomePage() {
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
-  const normalizedLang =
-    LANGUAGES.find((l) => l.id.toLowerCase() === language.toLowerCase())?.id ?? 'Malayalam';
-  const langKey = normalizedLang.toLowerCase();
+  const selectedLanguages = useMemo(
+    () => normalizeMusicLanguages(musicLanguages),
+    [musicLanguages],
+  );
+  const effectiveFocusLang =
+    focusLang && selectedLanguages.includes(focusLang) && selectedLanguages.length > 1
+      ? focusLang
+      : null;
+  const activeLanguages = useMemo(
+    () => (effectiveFocusLang ? [effectiveFocusLang] : selectedLanguages),
+    [effectiveFocusLang, selectedLanguages],
+  );
+  const langKey = formatMusicLanguagesParam(activeLanguages);
+  const activeLanguagesLabel = useMemo(
+    () =>
+      activeLanguages.length === 1
+        ? formatMusicLanguageLabel(activeLanguages[0]!)
+        : activeLanguages.map(formatMusicLanguageLabel).join(' · '),
+    [activeLanguages],
+  );
 
   // Refresh on Home mount and when tab regains focus after TTL without reshuffling under cursor
   useEffect(() => {
@@ -217,7 +233,7 @@ export function HomePage() {
     const isStale = !isSameLang || Date.now() - shelvesFetchedAt >= ttlMs;
 
     if (!mood && isStale) {
-      void loadHomeData(normalizedLang, '', { background: Boolean(isSameLang) });
+      void loadHomeData(activeLanguages, '', { background: Boolean(isSameLang) });
     }
 
     const onVisibility = () => {
@@ -225,13 +241,13 @@ export function HomePage() {
       const st = useUiStore.getState();
       const curTtl = ((st.shelvesData?.ttlSec ?? 900) || 900) * 1000;
       if (st.shelvesData?.language !== langKey || Date.now() - st.shelvesFetchedAt >= curTtl) {
-        void st.loadHomeData(normalizedLang, '', { background: st.shelvesData?.language === langKey });
+        void st.loadHomeData(activeLanguages, '', { background: st.shelvesData?.language === langKey });
       }
     };
 
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [langKey, normalizedLang, mood, shelvesData?.language, shelvesData?.ttlSec, shelvesFetchedAt, loadHomeData]);
+  }, [langKey, activeLanguages, mood, shelvesData?.language, shelvesData?.ttlSec, shelvesFetchedAt, loadHomeData]);
 
   const activeShelves = useMemo(() => {
     if (mood) return [];
@@ -260,21 +276,22 @@ export function HomePage() {
   const quickItems = useMemo(() => {
     const merged = [...playHistory, ...likedSongs];
     const seen = new Set<string>();
+    const isAll = activeLanguages.length === 1 && activeLanguages[0] === 'all';
+    const langSet = new Set(activeLanguages);
     return merged
       .filter((t) => {
         if (!t?.id || seen.has(t.id)) return false;
-        if (langKey !== 'all' && (t.language || '').toLowerCase() !== langKey) {
+        if (!isAll && !langSet.has((t.language || '').toLowerCase())) {
           return false;
         }
         seen.add(t.id);
         return true;
       })
       .slice(0, 6);
-  }, [playHistory, likedSongs, langKey]);
+  }, [playHistory, likedSongs, activeLanguages]);
 
   const activeMoodLabel = MOODS.find((m) => m.id === mood)?.label ?? mood;
-  const heading =
-    normalizedLang === 'All' ? 'Listen Across Languages' : `${normalizedLang} Music`;
+  const heading = formatMusicLanguagesHeading(activeLanguages);
   const showingSkeleton =
     (isLoadingCatalog || (!mood && !shelvesData)) &&
     (mood ? moodTracks.length === 0 : activeShelves.length === 0);
@@ -308,7 +325,7 @@ export function HomePage() {
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          void loadMoreHomeExplore(normalizedLang);
+          void loadMoreHomeExplore(activeLanguages);
         }
       },
       { root: scrollRoot, rootMargin: '240px' },
@@ -320,7 +337,7 @@ export function HomePage() {
     exploreState?.loading,
     exploreState?.error,
     exploreTracks.length,
-    normalizedLang,
+    activeLanguages,
     loadMoreHomeExplore,
   ]);
 
@@ -331,24 +348,54 @@ export function HomePage() {
           <h1 className={styles.pageTitle}>{heading}</h1>
         </div>
 
-        <nav className={styles.langSwitch} aria-label="Content language">
-          {LANGUAGES.map((lang) => {
-            const active = normalizedLang === lang.id;
+        <nav className={styles.langSwitch} aria-label="Your music languages">
+          {selectedLanguages.length > 1 && (
+            <button
+              type="button"
+              aria-pressed={!effectiveFocusLang}
+              className={`${styles.langBtn} ${!effectiveFocusLang ? styles.langBtnActive : ''}`}
+              onClick={() => {
+                setFocusLang(null);
+                void loadHomeData(selectedLanguages, mood);
+                void loadPickedForYou(selectedLanguages);
+              }}
+            >
+              All selected
+            </button>
+          )}
+          {selectedLanguages.map((langId) => {
+            const active =
+              selectedLanguages.length === 1 ? true : effectiveFocusLang === langId;
             return (
               <button
-                key={lang.id}
+                key={langId}
                 type="button"
                 aria-pressed={active}
                 className={`${styles.langBtn} ${active ? styles.langBtnActive : ''}`}
                 onClick={() => {
-                  updateSettings({ language: lang.id });
-                  void loadHomeData(lang.id, mood);
+                  if (selectedLanguages.length === 1) {
+                    navigate({ page: 'settings' });
+                    return;
+                  }
+                  const nextFocus = effectiveFocusLang === langId ? null : langId;
+                  setFocusLang(nextFocus);
+                  const nextLangs = nextFocus ? [nextFocus] : selectedLanguages;
+                  void loadHomeData(nextLangs, mood);
+                  void loadPickedForYou(nextLangs);
                 }}
               >
-                {lang.label}
+                {formatMusicLanguageLabel(langId)}
               </button>
             );
           })}
+          <button
+            type="button"
+            className={styles.langBtn}
+            onClick={() => navigate({ page: 'settings' })}
+            title="Edit music languages in Settings"
+          >
+            Edit languages
+          </button>
         </nav>
       </header>
 
@@ -424,7 +471,7 @@ export function HomePage() {
       {mood ? (
         moodTracks.length > 0 && (
           <ShelfSection
-            title={`${activeMoodLabel} · ${normalizedLang}`}
+            title={`${activeMoodLabel} · ${activeLanguagesLabel}`}
             tracks={moodTracks}
             currentTrackId={currentTrackId}
             isPlaying={isPlaying}
@@ -433,7 +480,7 @@ export function HomePage() {
         )
       ) : (
         <>
-          <PickedForYouSection language={normalizedLang} />
+          <PickedForYouSection language={activeLanguages} />
           {activeShelves.map((shelf) => (
             <ShelfSection
               key={`${shelvesData?.language || langKey}:${shelf.name}`}
@@ -447,7 +494,7 @@ export function HomePage() {
               currentTrackId={currentTrackId}
               isPlaying={isPlaying}
               onPlay={(t) => void playTrackList(shelf.tracks, t)}
-              onLoadMore={() => void loadMoreShelf(shelf.name, normalizedLang)}
+              onLoadMore={() => void loadMoreShelf(shelf.name, activeLanguages)}
             />
           ))}
 
@@ -525,7 +572,7 @@ export function HomePage() {
                 <div className={styles.shelfTitleWrap}>
                   <h2 className={styles.shelfTitle}>Keep exploring</h2>
                   <p className={styles.shelfSubtitle}>
-                    More verified {normalizedLang === 'All' ? 'catalogue' : normalizedLang} tracks
+                    More verified {activeLanguagesLabel} tracks
                   </p>
                 </div>
               </div>
@@ -562,7 +609,7 @@ export function HomePage() {
                     type="button"
                     className={styles.secondaryBtn}
                     disabled={Boolean(exploreState?.loading)}
-                    onClick={() => void loadMoreHomeExplore(normalizedLang)}
+                    onClick={() => void loadMoreHomeExplore(activeLanguages)}
                   >
                     {exploreState?.loading ? 'Loading more…' : 'Load more tracks'}
                   </button>
@@ -573,7 +620,7 @@ export function HomePage() {
                     <button
                       type="button"
                       className={styles.secondaryBtn}
-                      onClick={() => void loadMoreHomeExplore(normalizedLang)}
+                      onClick={() => void loadMoreHomeExplore(activeLanguages)}
                     >
                       Retry
                     </button>
@@ -581,7 +628,7 @@ export function HomePage() {
                 )}
                 {!exploreCanLoadMore && (
                   <p className={styles.shelfEndState}>
-                    {exploreState?.endReason || `You're caught up on ${normalizedLang} discovery.`}
+                    {exploreState?.endReason || `You're caught up on ${activeLanguagesLabel} discovery.`}
                   </p>
                 )}
               </div>
@@ -600,13 +647,13 @@ export function HomePage() {
           <div className={styles.emptyState}>
             <p style={{ margin: '0 0 12px' }}>
               {mood
-                ? (moodError || `No verified ${activeMoodLabel} tracks available for ${normalizedLang} right now.`)
+                ? (moodError || `No verified ${activeMoodLabel} tracks available for ${activeLanguagesLabel} right now.`)
                 : 'Could not load catalogue shelves right now.'}
             </p>
             <button
               type="button"
               className={styles.secondaryBtn}
-              onClick={() => void loadHomeData(normalizedLang, mood, { force: true })}
+              onClick={() => void loadHomeData(activeLanguages, mood, { force: true })}
             >
               Retry
             </button>

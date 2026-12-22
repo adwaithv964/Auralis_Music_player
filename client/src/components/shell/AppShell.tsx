@@ -18,6 +18,7 @@ import { useLibraryStore, usePlaybackClockStore, usePlayerStore, useSettingsStor
 import { DEFAULT_ALBUM_PALETTE, extractAlbumPalette } from '../../utils/artwork';
 import { SoundSheet } from '../sound/SoundSheet';
 import { ContextMenu } from '../ui/ContextMenu';
+import { MusicLanguagesModal } from '../ui/MusicLanguagesModal';
 import { PlaylistPickerModal } from '../ui/PlaylistPickerModal';
 import { ToastBanner } from '../ui/ToastBanner';
 import styles from './AppShell.module.css';
@@ -128,10 +129,10 @@ export function AppShell() {
         // non-fatal on offline / preview boot
       }
       if (active && getApiSessionEpoch() === startEpoch) {
-        const curLang = useSettingsStore.getState().language;
+        const curLangs = useSettingsStore.getState().musicLanguages;
         await Promise.all([
-          loadHomeData(curLang, '', { force: true }),
-          loadPickedForYou(curLang, { force: true }),
+          loadHomeData(curLangs, '', { force: true }),
+          loadPickedForYou(curLangs, { force: true }),
         ]);
       }
     };
@@ -357,6 +358,7 @@ export function AppShell() {
       <NowPlayingOverlay />
       <ContextMenu />
       <PlaylistPickerModal />
+      <MusicLanguagesModal />
       <ToastBanner />
     </div>
   );

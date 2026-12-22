@@ -1,4 +1,9 @@
 import {
+  formatMusicLanguageLabel,
+  formatMusicLanguagesParam,
+  normalizeMusicLanguages,
+} from '../config/musicLanguages';
+import {
   deleteMetadataCacheByPrefix,
   getMetadataCache,
   setMetadataCache,
@@ -182,6 +187,7 @@ async function scoreAndRankOffMainThread(
               hourBucket: input.context.hourBucket,
               year: input.context.year,
               targetLanguage: input.context.targetLanguage,
+              targetLanguages: input.context.targetLanguages,
               recentlyPlayed: new Set(input.context.recentlyPlayed),
               likedIds: new Set(input.context.likedIds),
             },
@@ -241,9 +247,12 @@ async function fetchCandidatesWithRetry(
   throw lastErr instanceof Error ? lastErr : new Error('Candidate fetch failed');
 }
 
-async function fetchTrendingFallback(language: string, signal: AbortSignal): Promise<Track[]> {
-  const normLang = language.trim().toLowerCase() || 'malayalam';
-  const res = await fetch(`/api/shelves?lang=${encodeURIComponent(normLang)}`, { signal });
+async function fetchTrendingFallback(languages: string[], signal: AbortSignal): Promise<Track[]> {
+  const langsList = normalizeMusicLanguages(languages);
+  const langsKey = formatMusicLanguagesParam(langsList);
+  const params = new URLSearchParams({ lang: langsKey });
+  if (langsList.length > 1) params.set('langs', langsKey);
+  const res = await fetch(`/api/shelves?${params.toString()}`, { signal });
   if (!res.ok) {
     throw new Error(`Trending fallback HTTP ${res.status}`);
   }
@@ -253,10 +262,12 @@ async function fetchTrendingFallback(language: string, signal: AbortSignal): Pro
   return trending?.tracks ?? [];
 }
 
-function formatLangLabel(lang: string): string {
-  const clean = lang.trim().toLowerCase();
-  if (!clean || clean === 'all') return 'All Languages';
-  return clean.charAt(0).toUpperCase() + clean.slice(1);
+function formatLangLabel(langs: string[] | string): string {
+  const list = normalizeMusicLanguages(langs);
+  if (list.length === 1 && list[0] === 'all') return 'All Languages';
+  if (list.length === 1) return formatMusicLanguageLabel(list[0]!);
+  if (list.length <= 3) return list.map(formatMusicLanguageLabel).join(' · ');
+  return 'your languages';
 }
 
 /**
@@ -266,18 +277,24 @@ function formatLangLabel(lang: string): string {
 export async function computePickedForYou({
   userId,
   language,
+  languages,
   force = false,
   recentMood = '',
   signal: externalSignal,
 }: {
   userId: string;
   language: string;
+  languages?: string[];
   force?: boolean;
   recentMood?: string;
   signal?: AbortSignal;
 }): Promise<PickedForYouResult> {
-  const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
-  const langLabel = formatLangLabel(normLang);
+  const langsList = normalizeMusicLanguages(
+    languages && languages.length > 0 ? languages : language,
+  );
+  const normLang = formatMusicLanguagesParam(langsList);
+  const isAll = langsList.length === 1 && langsList[0] === 'all';
+  const langLabel = formatLangLabel(langsList);
   const cached = await readUserCachedPicks(userId, normLang);
   const now = Date.now();
 
@@ -324,9 +341,9 @@ export async function computePickedForYou({
       .sort((a, b) => b[1] - a[1])
       .map(([l]) => l)
       .slice(0, 2);
-    const requestLangs = normLang === 'all'
+    const requestLangs = isAll
       ? (topLanguages.length > 0 ? topLanguages : ['malayalam'])
-      : [normLang];
+      : langsList;
 
     const topArtistsEntries = Array.from(snap.profile.artist.entries())
       .filter(([, w]) => w > 0)
@@ -345,7 +362,7 @@ export async function computePickedForYou({
     // If pure cold-start with zero likes/mood signals, fetch language trending honestly
     if (isColdStart && !hasColdSignals) {
       try {
-        const trendingTracks = await fetchTrendingFallback(normLang, ctrl.signal);
+        const trendingTracks = await fetchTrendingFallback(langsList, ctrl.signal);
         const filtered = trendingTracks.filter((t) => !snap.hiddenIds.has(t.id)).slice(0, 12);
         if (filtered.length > 0) {
           const result: PickedForYouResult = {
@@ -354,7 +371,7 @@ export async function computePickedForYou({
             tracks: filtered,
             reasons: {},
             subtitle:
-              normLang === 'all'
+              isAll
                 ? 'Popular across languages, listen more to personalize'
                 : `Popular in ${langLabel}, listen more to personalize`,
             isColdStart: true,
@@ -409,6 +426,7 @@ export async function computePickedForYou({
           hourBucket: hb,
           year: nowDate.getFullYear(),
           targetLanguage: normLang,
+          targetLanguages: langsList,
           recentlyPlayed: Array.from(snap.recentlyPlayed24h),
           likedIds: Array.from(snap.likedIds),
         },
@@ -465,7 +483,7 @@ export async function computePickedForYou({
 
     // Fallback 3: Language trending
     try {
-      const trendingTracks = await fetchTrendingFallback(normLang, ctrl.signal);
+      const trendingTracks = await fetchTrendingFallback(langsList, ctrl.signal);
       if (trendingTracks.length > 0) {
         return {
           userId,
@@ -473,7 +491,7 @@ export async function computePickedForYou({
           tracks: trendingTracks.slice(0, 12),
           reasons: {},
           subtitle:
-            normLang === 'all'
+            isAll
               ? 'Popular across languages, listen more to personalize'
               : `Popular in ${langLabel}, listen more to personalize`,
           isColdStart: true,

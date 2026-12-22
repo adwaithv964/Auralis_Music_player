@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { formatMusicLanguagesParam, normalizeMusicLanguages } from '../config/musicLanguages';
 import { auralisEngine } from '../engine/AudioEngine';
 import { musicProvider } from '../providers/jiosaavn';
 import type { ShelvesResponse, Track, TrendingResponse } from '../providers/schemas';
@@ -158,13 +159,16 @@ interface UiState {
   closePlaylistModal: () => void;
   showToast: (msg: string) => void;
   loadHomeData: (
-    language: string,
+    language: string | string[],
     mood?: string,
     options?: { force?: boolean; background?: boolean },
   ) => Promise<void>;
-  loadMoreShelf: (shelfName: string, language: string) => Promise<void>;
-  loadMoreHomeExplore: (language: string) => Promise<void>;
-  loadPickedForYou: (language: string, options?: { force?: boolean; background?: boolean }) => Promise<void>;
+  loadMoreShelf: (shelfName: string, language: string | string[]) => Promise<void>;
+  loadMoreHomeExplore: (language: string | string[]) => Promise<void>;
+  loadPickedForYou: (
+    language: string | string[],
+    options?: { force?: boolean; background?: boolean },
+  ) => Promise<void>;
   setPickedHovering: (hovering: boolean) => void;
   applyPendingPicked: () => void;
   markNotInterested: (track: Track) => void;
@@ -315,8 +319,8 @@ export const useUiStore = create<UiState>((set, get) => ({
       moodError: null,
       ...(mood ? { isLoadingCatalog: true } : {}),
     });
-    const lang = useSettingsStore.getState().language;
-    void get().loadHomeData(lang, mood);
+    const langs = useSettingsStore.getState().musicLanguages;
+    void get().loadHomeData(langs, mood);
   },
 
   setSearchQuery: (searchQuery) => set({ searchQuery }),
@@ -340,7 +344,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   loadHomeData: async (language, mood = '', options = {}) => {
     const startEpoch = getApiSessionEpoch();
-    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const langsList = normalizeMusicLanguages(language);
+    const normLang = formatMusicLanguagesParam(langsList);
     const background = Boolean(options.background);
     const trimmedMood = mood.trim();
 
@@ -359,6 +364,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         if (musicProvider.moodShelves) {
           const moodRes = await musicProvider.moodShelves(normLang, trimmedMood, {
             force: options.force,
+            langs: langsList,
             signal: controller.signal,
           });
           if (
@@ -428,6 +434,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         const res = await musicProvider.shelves(normLang, {
           etag: sameLang ? get().shelvesEtag : null,
           force: options.force,
+          langs: langsList,
         });
         if (getApiSessionEpoch() !== startEpoch) return;
         if (res.notModified && sameLang) {
@@ -472,7 +479,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   loadMoreShelf: async (shelfName, language) => {
     if (!musicProvider.shelvesMore) return;
     const startEpoch = getApiSessionEpoch();
-    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const langsList = normalizeMusicLanguages(language);
+    const normLang = formatMusicLanguagesParam(langsList);
     const current = get().shelvesData;
     const targetShelf = current?.shelves.find((s) => s.name === shelfName);
     if (!current || !targetShelf || !targetShelf.hasMore || !targetShelf.nextCursor) return;
@@ -495,6 +503,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       const excludeIds = Array.from(new Set([...existingIds, ...allHomeIds]));
       const res = await musicProvider.shelvesMore(shelfName, {
         language: normLang,
+        langs: langsList,
         cursor: targetShelf.nextCursor,
         excludeIds,
         signal: ctrl.signal,
@@ -554,7 +563,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   loadMoreHomeExplore: async (language) => {
     if (!musicProvider.shelvesMore) return;
     const startEpoch = getApiSessionEpoch();
-    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const langsList = normalizeMusicLanguages(language);
+    const normLang = formatMusicLanguagesParam(langsList);
     const state = get();
     const shelvesData = state.shelvesData;
     if (!shelvesData || shelvesData.language !== normLang) return;
@@ -623,6 +633,7 @@ export const useUiStore = create<UiState>((set, get) => ({
 
         const res = await musicProvider.shelvesMore(shelfName, {
           language: normLang,
+          langs: langsList,
           cursor,
           excludeIds: Array.from(seenIds),
           signal: ctrl.signal,
@@ -748,7 +759,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   loadPickedForYou: async (language, options = {}) => {
     const startEpoch = getApiSessionEpoch();
     const userId = resolveRecUserId();
-    const normLang = (language || 'malayalam').trim().toLowerCase() || 'malayalam';
+    const langsList = normalizeMusicLanguages(language);
+    const normLang = formatMusicLanguagesParam(langsList);
     const background = Boolean(options.background);
 
     if (pickedAbortController) {
@@ -767,6 +779,7 @@ export const useUiStore = create<UiState>((set, get) => ({
       const result = await computePickedForYou({
         userId,
         language: normLang,
+        languages: langsList,
         force: Boolean(options.force),
         recentMood: get().mood,
         signal: ctrl.signal,
@@ -832,16 +845,16 @@ export const useUiStore = create<UiState>((set, get) => ({
         ? { ...s.pickedPending, tracks: s.pickedPending.tracks.filter((t) => t.id !== track.id) }
         : s.pickedPending,
     }));
-    const lang = useSettingsStore.getState().language;
-    void get().loadPickedForYou(lang, { force: true, background: true });
+    const langs = useSettingsStore.getState().musicLanguages;
+    void get().loadPickedForYou(langs, { force: true, background: true });
   },
 
   resetPickedForYou: async () => {
     const userId = resolveRecUserId();
     await clearUserCachedPicks(userId);
     set({ pickedResult: null, pickedPending: null });
-    const lang = useSettingsStore.getState().language;
-    await get().loadPickedForYou(lang, { force: true });
+    const langs = useSettingsStore.getState().musicLanguages;
+    await get().loadPickedForYou(langs, { force: true });
   },
 
   clearRecommendationData: async () => {
@@ -849,8 +862,8 @@ export const useUiStore = create<UiState>((set, get) => ({
     await clearUserCachedPicks(userId);
     await clearUserRecommendationData(userId);
     set({ pickedResult: null, pickedPending: null });
-    const lang = useSettingsStore.getState().language;
-    await get().loadPickedForYou(lang, { force: true });
+    const langs = useSettingsStore.getState().musicLanguages;
+    await get().loadPickedForYou(langs, { force: true });
   },
 
   playTrackList: async (tracks, startTrack) => {
@@ -894,7 +907,7 @@ export const useUiStore = create<UiState>((set, get) => ({
         lib.setLikedSongs(res.likedSongs as Track[]);
       }
       if (!isFav) {
-        void get().loadPickedForYou(useSettingsStore.getState().language, {
+        void get().loadPickedForYou(useSettingsStore.getState().musicLanguages, {
           force: true,
           background: true,
         });

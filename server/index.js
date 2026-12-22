@@ -70,6 +70,7 @@ const {
 const {
   validateSaavnGatewayUrl,
   validateSaavnStreamQuery,
+  validatePreferencesPatch,
 } = require('./security/requestValidation');
 const { searchAll } = require('./search');
 const {
@@ -1475,11 +1476,13 @@ async function loadUserDiscoveryContext(userId, lang) {
 
 app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
   const lang = String(req.query.lang || "malayalam").trim();
+  const langs = typeof req.query.langs === "string" && req.query.langs.trim() ? req.query.langs.trim() : null;
   const name = String(req.query.name || "").trim();
 
   const ctx = await loadUserDiscoveryContext(req.userId || null, lang);
   const payload = await getShelves({
     lang,
+    langs,
     name,
     userId: req.userId || null,
     userHistory: ctx.userHistory,
@@ -1515,6 +1518,7 @@ app.get("/api/shelves", optionalAuth, wrap(async (req, res) => {
 
 app.get("/api/shelves/more", optionalAuth, wrap(async (req, res) => {
   const lang = String(req.query.lang || "malayalam").trim();
+  const langs = typeof req.query.langs === "string" && req.query.langs.trim() ? req.query.langs.trim() : null;
   const shelf = String(req.query.shelf || "newReleases").trim();
   const cursor = String(req.query.cursor || "2").trim();
   const excludeIds = String(req.query.exclude || "")
@@ -1526,6 +1530,7 @@ app.get("/api/shelves/more", optionalAuth, wrap(async (req, res) => {
   const ctx = await loadUserDiscoveryContext(req.userId || null, lang);
   const payload = await getMoreShelfItems({
     lang,
+    langs,
     shelf,
     cursor,
     excludeIds,
@@ -1545,6 +1550,7 @@ app.get("/api/shelves/more", optionalAuth, wrap(async (req, res) => {
 
 app.get("/api/shelves/mood", wrap(async (req, res) => {
   const lang = String(req.query.lang || "malayalam").trim();
+  const langs = typeof req.query.langs === "string" && req.query.langs.trim() ? req.query.langs.trim() : null;
   const mood = String(req.query.mood || "").trim();
   const force = req.query.force === "1";
 
@@ -1554,7 +1560,7 @@ app.get("/api/shelves/mood", wrap(async (req, res) => {
   });
 
   try {
-    const payload = await fetchMoodTracks({ lang, mood, signal: ac.signal, force });
+    const payload = await fetchMoodTracks({ lang, langs, mood, signal: ac.signal, force });
     if (ac.signal.aborted || res.writableEnded) return;
     res.setHeader("Cache-Control", "public, max-age=300");
     res.json(payload);
@@ -1605,7 +1611,7 @@ app.post("/api/events", optionalAuth, wrap(async (req, res) => {
 // "?"? Aggregated Search (v3) "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
 app.get("/api/search", wrap(async (req, res) => {
   const q     = String(req.query.q || "").trim();
-  const lang  = String(req.query.lang || "malayalam").trim();
+  const lang  = String(req.query.lang || "all").trim();
   const types = String(req.query.types || "songs,artists,albums,playlists").trim();
   const tile  = String(req.query.tile || "").trim();
   const page  = Math.max(1, Number(req.query.page) || 1);
@@ -1782,16 +1788,15 @@ app.post("/api/tracks", requireAuth, wrap(async (req, res) => {
   res.status(201).json({ track });
 }));
 
-// PATCH /api/preferences — merge partial updates (volume, language, shuffle, repeat, theme…)
+// PATCH /api/preferences — merge partial updates (volume, language, musicLanguages, shuffle, repeat, theme…)
 app.patch("/api/preferences", requireAuth, wrap(async (req, res) => {
-  const allowed = [
-    "theme", "accent", "glass", "crossfade", "quality", "suggestions",
-    "autoplay", "gapless", "normalize", "private", "historyPaused", "reducedMotion",
-    "compact", "volume", "language", "shuffle", "repeat",
-  ];
+  const check = validatePreferencesPatch(req.body);
+  if (!check.ok) {
+    return res.status(400).json({ error: check.error });
+  }
   const user = await withUserUpdate(req.userId, (u) => {
-    for (const k of allowed) {
-      if (req.body[k] !== undefined) u.preferences[k] = req.body[k];
+    for (const [k, val] of Object.entries(check.data)) {
+      u.preferences[k] = val;
     }
     u.markModified("preferences");
   });

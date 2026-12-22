@@ -203,7 +203,7 @@ export class JioSaavnProvider implements MusicProvider {
 
   async searchAll(query: string, options: SearchOptions = {}): Promise<AggregatedSearchResult> {
     const {
-      language = 'malayalam',
+      language = 'all',
       types = 'songs,artists,albums,playlists',
       tile = '',
       page = 1,
@@ -211,7 +211,7 @@ export class JioSaavnProvider implements MusicProvider {
       signal,
     } = options;
     const trimmed = query.trim();
-    const normLang = language.trim().toLowerCase() || 'malayalam';
+    const normLang = language.trim().toLowerCase() || 'all';
     const safePage = Math.max(1, page);
     const cacheKey = `searchAll:v2:${normLang}:${types}:${tile}:p${safePage}:${limit}:${trimmed.toLowerCase()}`;
 
@@ -491,6 +491,11 @@ export class JioSaavnProvider implements MusicProvider {
   ): Promise<{ notModified: boolean; etag: string | null; data: ShelvesResponse | null }> {
     const lang = language.trim().toLowerCase() || 'malayalam';
     const params = new URLSearchParams({ lang });
+    if (options.langs?.length) {
+      params.set('langs', options.langs.map((l) => l.trim().toLowerCase()).filter(Boolean).join(','));
+    } else if (lang.includes(',')) {
+      params.set('langs', lang);
+    }
     if (options.force) params.set('force', '1');
 
     const headers: Record<string, string> = {};
@@ -531,6 +536,11 @@ export class JioSaavnProvider implements MusicProvider {
       shelf,
       cursor: options.cursor || '2',
     });
+    if (options.langs?.length) {
+      params.set('langs', options.langs.map((l) => l.trim().toLowerCase()).filter(Boolean).join(','));
+    } else if (lang.includes(',')) {
+      params.set('langs', lang);
+    }
     if (options.excludeIds?.length) {
       params.set('exclude', options.excludeIds.slice(0, 120).join(','));
     }
@@ -555,8 +565,11 @@ export class JioSaavnProvider implements MusicProvider {
     options: MoodShelvesOptions = {},
   ): Promise<MoodShelvesResponse> {
     const normLang = language.trim().toLowerCase() || 'malayalam';
+    const langsParam = options.langs?.length
+      ? options.langs.map((l) => l.trim().toLowerCase()).filter(Boolean).sort().join(',')
+      : normLang;
     const normMood = mood.trim().toLowerCase();
-    const cacheKey = `mood:${MOOD_CACHE_VERSION}:${normLang}:${normMood}`;
+    const cacheKey = `mood:${MOOD_CACHE_VERSION}:${langsParam}:${normMood}`;
 
     if (!options.force) {
       const mem = this.memCache.get(cacheKey);
@@ -574,6 +587,11 @@ export class JioSaavnProvider implements MusicProvider {
     }
 
     const params = new URLSearchParams({ lang: normLang, mood: normMood });
+    if (langsParam && langsParam !== normLang) {
+      params.set('langs', langsParam);
+    } else if (langsParam.includes(',')) {
+      params.set('langs', langsParam);
+    }
     if (options.force) params.set('force', '1');
     const res = await fetch(`/api/shelves/mood?${params.toString()}`, { signal: options.signal });
     if (!res.ok) {

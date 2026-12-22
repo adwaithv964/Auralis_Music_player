@@ -87,6 +87,8 @@ const UserSchema = new mongoose.Schema({
     compact:       { type: Boolean, default: false },
     volume:        { type: Number,  default: 62 },
     language:      { type: String,  default: "malayalam" },
+    musicLanguages: { type: [String], default: [] },
+    musicLanguagesSet: { type: Boolean, default: false },
     shuffle:       { type: Boolean, default: false },
     repeat:        { type: Boolean, default: false },
   },

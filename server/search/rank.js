@@ -10,11 +10,21 @@ const {
 const { cleanTitle, detectVariant, isCompilationAlbum } = require('./dedupe');
 
 const PENALISED_WORDS = ['karaoke', 'cover', 'instrumental', 'lofi', 'lo-fi', 'remix', 'slowed', 'reverb', 'mashup'];
-const KNOWN_LANGS = new Set(['malayalam', 'tamil', 'hindi', 'english']);
+const KNOWN_LANGS = new Set([
+  'malayalam',
+  'tamil',
+  'hindi',
+  'english',
+  'telugu',
+  'kannada',
+  'punjabi',
+  'bengali',
+  'marathi',
+]);
 const OM_EQUIVALENTS = ['om', 'aum', 'ohm'];
 const WEAK_TOP_TIERS = new Set(['none', 'partial', 'weak_prefix']);
 
-function normalizeLanguage(lang = 'malayalam') {
+function normalizeLanguage(lang = 'all') {
   const clean = String(lang || '').trim().toLowerCase();
   if (!clean || clean === 'all' || clean === 'any') return 'all';
   if (KNOWN_LANGS.has(clean)) return clean;

@@ -243,7 +243,7 @@ async function logZeroResult({ query, language, hiddenByLanguage }) {
   }
 }
 
-async function searchAll({ q = '', lang = 'malayalam', types = 'songs,artists,albums,playlists', tile = '', page = 1, limit = 40 }) {
+async function searchAll({ q = '', lang = 'all', types = 'songs,artists,albums,playlists', tile = '', page = 1, limit = 40 }) {
   const startedAt = Date.now();
   const normLang = normalizeLanguage(lang);
   const safePage = Math.max(1, Number(page) || 1);
