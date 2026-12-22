@@ -373,9 +373,9 @@ export function SettingsPage() {
           </div>
 
           <div className={styles.settingRow} style={{ alignItems: 'flex-start', flexDirection: 'column' }}>
-            <div>
+            <div className={styles.settingLabel}>
               <div>Music languages</div>
-              <div className={styles.quickSub}>
+              <div className={styles.settingSub}>
                 Controls Home, moods, Trending, and Picked for you. Search always stays global.
               </div>
             </div>
@@ -434,11 +434,11 @@ export function SettingsPage() {
           </div>
 
           <div className={styles.settingRow}>
-            <div>
-              <div>Allow alternate versions in auto-queue</div>
-              <div className={styles.quickSub}>
+            <div className={styles.settingLabel}>
+              <span>Allow alternate versions in auto-queue</span>
+              <span className={styles.settingSub}>
                 Include covers, mashups, and alternate versions of the same song in Next from list
-              </div>
+              </span>
             </div>
             <button
               type="button"
