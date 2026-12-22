@@ -141,3 +141,17 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 4. Verify **Search** returns songs in any language globally by default (`lang=all`) and narrows results only when an optional language filter chip is selected.
 5. Verify PWA auto-update prompt (`"New version ready"` + `Reload`) triggers on tab focus / hourly check without interrupting playback.
 6. Verify **Forgot password?** flow (`email_otp` when SMTP configured, `security_question`, `recovery_code`) requires identity verification before resetting the password.
+
+---
+
+## 10. Two-Lane QueueStore & Canonical Duplicate Blocking Release Steps
+
+### Additive Changes & Compatibility
+- **Single Facade (`client/src/stores/queueStore.ts`):** Pure-function two-lane queue (`userLane` for manual adds / "Play next", `autoLane` for search, album/movie context, playlists, and recommendations) with synchronized `queue` and `activeList` aliases so `AudioEngine`, `playerStore`, and existing IndexedDB `PlaybackSnapshot` persistence remain 100% backward-compatible with zero schema migrations.
+- **Canonical Duplicate Blocking:** Deduplicates tracks by JioSaavn song ID as well as normalized title (stripping `(From ...)`, `- Original`/`- Lyric`/`- Remix` tags, case, punctuation, diacritics), primary artist, and duration within `3 s`; shows subtle `"Already in queue"` toast for blocked manual adds.
+
+### Post-Deploy Verification Steps
+1. Verify **Auto-update headers & prompt** remain intact (`Cache-Control: no-cache, no-store, must-revalidate` on `/index.html`, `/sw.js`, `/registerSW.js`, `/manifest.webmanifest`; `"New version ready"` + `Reload` prompt checks on start, visibilitychange, and hourly).
+2. Verify **Login & Logout:** Sign in to Account A, add tracks to `Up next · User queue`, sign out, and confirm `userLane`, `autoLane`, and IndexedDB snapshots are isolated and cleared before Account B loads.
+3. Verify **Two-lane Queue & Duplicate Blocking:** Play an album/search list (`autoLane`), use **Play next** / **Add to queue** (`userLane`), confirm User lane plays first, confirm adding a duplicate song (same JioSaavn ID or variant title/tag within `3 s`) is blocked with `"Already in queue"`, and confirm Shuffle and Repeat (`off`/`all`/`one`) keep working.
+4. Verify **IndexedDB Read/Write:** Reload mid-track/queue and confirm `PlaybackSnapshot` restores `currentTrack`, `userLane`, `autoLane`, `activeIndex`, `shuffle`, `repeat`, and playback position cleanly.

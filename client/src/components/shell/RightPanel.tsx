@@ -40,8 +40,8 @@ export function RightPanel() {
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const quality = usePlayerStore((s) => s.quality);
-  const queue = useQueueStore((s) => s.queue);
-  const activeList = useQueueStore((s) => s.activeList);
+  const userLane = useQueueStore((s) => s.userLane);
+  const autoLane = useQueueStore((s) => s.autoLane);
   const activeIndex = useQueueStore((s) => s.activeIndex);
   const reorderQueue = useQueueStore((s) => s.reorderQueue);
   const removeFromQueue = useQueueStore((s) => s.removeFromQueue);
@@ -119,8 +119,8 @@ export function RightPanel() {
   const albumKey = currentTrack?.album?.trim().toLowerCase() ?? '';
   const savedAlbumPreset = albumKey ? albumPresets[albumKey] : undefined;
   const upcomingFromContext =
-    activeIndex >= 0 ? activeList.slice(activeIndex + 1, activeIndex + 12) : [];
-  const nextTrack = queue[0] ?? upcomingFromContext[0] ?? null;
+    activeIndex >= 0 ? autoLane.slice(activeIndex + 1, activeIndex + 12) : [];
+  const nextTrack = userLane[0] ?? upcomingFromContext[0] ?? null;
 
   return (
     <aside className={styles.panel} aria-label="Details and Queue">
@@ -138,7 +138,7 @@ export function RightPanel() {
             className={`${styles.tab}${rightPanel === 'queue' ? ` ${styles.tabActive}` : ''}`}
             onClick={() => setRightPanel('queue')}
           >
-            Queue ({queue.length + upcomingFromContext.length})
+            Queue ({userLane.length + upcomingFromContext.length})
           </button>
         </div>
         <button
@@ -320,19 +320,19 @@ export function RightPanel() {
 
             <div className={styles.card}>
               <div className={styles.cardHead}>
-                <span>Up next ({queue.length})</span>
-                {queue.length > 0 && (
+                <span>Up next · User queue ({userLane.length})</span>
+                {userLane.length > 0 && (
                   <button type="button" className={styles.queueBtn} onClick={clearQueue}>
                     Clear
                   </button>
                 )}
               </div>
-              {queue.length === 0 ? (
+              {userLane.length === 0 ? (
                 <p style={{ margin: 0, fontSize: 'var(--text-xs)', color: 'var(--text-secondary)' }}>
                   Drag tracks here or use &ldquo;Add to queue&rdquo; from any row.
                 </p>
               ) : (
-                queue.map((t, idx) => (
+                userLane.map((t, idx) => (
                   <div
                     key={`${t.id}-${idx}`}
                     className={styles.queueItem}
@@ -373,7 +373,7 @@ export function RightPanel() {
                       <button
                         type="button"
                         className={styles.queueBtn}
-                        disabled={idx === queue.length - 1}
+                        disabled={idx === userLane.length - 1}
                         onClick={() => reorderQueue(idx, idx + 1)}
                         aria-label={`Move ${t.title} down`}
                       >

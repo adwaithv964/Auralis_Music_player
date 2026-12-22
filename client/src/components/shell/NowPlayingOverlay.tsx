@@ -77,8 +77,8 @@ export function NowPlayingOverlay() {
   const repeat = useQueueStore((s) => s.repeat);
   const toggleShuffle = useQueueStore((s) => s.toggleShuffle);
   const cycleRepeat = useQueueStore((s) => s.cycleRepeat);
-  const queue = useQueueStore((s) => s.queue);
-  const activeList = useQueueStore((s) => s.activeList);
+  const userLane = useQueueStore((s) => s.userLane);
+  const autoLane = useQueueStore((s) => s.autoLane);
   const activeIndex = useQueueStore((s) => s.activeIndex);
   const favorites = useLibraryStore((s) => s.favorites);
   const activeProfile = useSettingsStore((s) => s.dsp.activeProfile);
@@ -377,8 +377,8 @@ export function NowPlayingOverlay() {
   const isPlaying = status === 'playing';
   const isFav = favorites.includes(currentTrack.id);
   const nextUp = [
-    ...queue,
-    ...(activeIndex >= 0 ? activeList.slice(activeIndex + 1, activeIndex + 12) : []),
+    ...userLane,
+    ...(activeIndex >= 0 ? autoLane.slice(activeIndex + 1, activeIndex + 12) : []),
   ];
 
   return (

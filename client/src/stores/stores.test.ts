@@ -1,12 +1,25 @@
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { useQueueStore } from './queueStore';
+import { ContextMenu } from '../components/ui/ContextMenu';
+import {
+  areSameCanonicalTrack,
+  getCanonicalTrackKey,
+  normalizePrimaryArtist,
+  normalizeTrackTitle,
+  useQueueStore,
+} from './queueStore';
 import { usePlayerStore, usePlaybackClockStore } from './playerStore';
 import { useSettingsStore } from './settingsStore';
 import { useUiStore } from './uiStore';
 import { loadPlaybackSnapshot, resetDbForTests } from '../persistence/db';
 import type { Track } from '../providers/schemas';
 
-const makeTrack = (id: string, title = `Track ${id}`): Track => ({
+const makeTrack = (
+  id: string,
+  title = `Track ${id}`,
+  overrides: Partial<Track> = {},
+): Track => ({
   id,
   title,
   artist: 'Artist',
@@ -17,6 +30,7 @@ const makeTrack = (id: string, title = `Track ${id}`): Track => ({
   artworkUrl: '',
   previewUrl: `https://aac.saavncdn.com/1/${id}_320.mp4`,
   sourceType: 'saavn',
+  ...overrides,
 });
 
 describe('Zustand stores', () => {
@@ -28,13 +42,7 @@ describe('Zustand stores', () => {
       req.onerror = () => resolve();
       req.onblocked = () => resolve();
     });
-    useQueueStore.setState({
-      queue: [],
-      activeList: [],
-      activeIndex: -1,
-      shuffle: false,
-      repeat: 'off',
-    });
+    useQueueStore.getState().resetQueue();
     usePlayerStore.setState({
       currentTrack: null,
       status: 'idle',
@@ -141,5 +149,195 @@ describe('Zustand stores', () => {
     expect(useSettingsStore.getState().musicLanguages).toEqual(['tamil', 'hindi']);
     expect(useSettingsStore.getState().musicLanguagesSet).toBe(true);
     expect(useSettingsStore.getState().settingsHydrated).toBe(true);
+  });
+
+  it('normalizes titles, primary artists, and generates canonical track keys with 3s tolerance', () => {
+    expect(normalizeTrackTitle('Malare (From "Premam")')).toBe('malare');
+    expect(normalizeTrackTitle('Minnalvala - Original Motion Picture Soundtrack')).toBe('minnalvala');
+    expect(normalizeTrackTitle('Illuminati - Lyric Video')).toBe('illuminati');
+    expect(normalizeTrackTitle('Karmukilil (Remix) - Official Audio')).toBe('karmukilil');
+    expect(normalizePrimaryArtist('A. R. Rahman, Shreya Ghoshal')).toBe('arrahman');
+
+    const a = makeTrack('saavn-101', 'Malare (From "Premam")', {
+      artist: 'Vijay Yesudas, Rajesh Murugesan',
+      duration: 314,
+    });
+    const b = makeTrack('saavn-999', 'Malare - Lyric', {
+      artist: 'Vijay Yesudas',
+      duration: 316,
+    });
+    const sameIdDiffMeta = makeTrack('saavn-101', 'Completely Different Upload Title', {
+      artist: 'Uploader Channel',
+      duration: 330,
+    });
+    const diffDuration = makeTrack('saavn-777', 'Malare', {
+      artist: 'Vijay Yesudas',
+      duration: 210,
+    });
+
+    expect(getCanonicalTrackKey(a)).toBeTruthy();
+    expect(areSameCanonicalTrack(a, b)).toBe(true);
+    expect(areSameCanonicalTrack(a, sameIdDiffMeta)).toBe(true);
+    expect(areSameCanonicalTrack(a, diffDuration)).toBe(false);
+    // Avoids 3s bucket-boundary cliff (199s vs 200s = 1s diff)
+    expect(
+      areSameCanonicalTrack(
+        makeTrack('saavn-b1', 'Test Song', { artist: 'Singer', duration: 199 }),
+        makeTrack('saavn-b2', 'Test Song', { artist: 'Singer', duration: 200 }),
+      ),
+    ).toBe(true);
+  });
+
+  it('exposes userLane and autoLane with User lane always playing first', () => {
+    const t1 = makeTrack('saavn-1', 'Song One', { artist: 'Artist One', duration: 200 });
+    const t2 = makeTrack('saavn-2', 'Song Two', { artist: 'Artist Two', duration: 210 });
+    const t3 = makeTrack('saavn-3', 'Song Three', { artist: 'Artist Three', duration: 220 });
+    const u1 = makeTrack('saavn-4', 'User Queued', { artist: 'Artist Four', duration: 230 });
+    const u2 = makeTrack('saavn-5', 'Play Next Song', { artist: 'Artist Five', duration: 240 });
+
+    const q = useQueueStore.getState();
+    q.setActiveList([t1, t2, t3], 0);
+    expect(useQueueStore.getState().autoLane.map((t) => t.id)).toEqual(['saavn-1', 'saavn-2', 'saavn-3']);
+    expect(q.enqueue(u1)).toBe(true);
+    expect(q.enqueueNext(u2)).toBe(true);
+
+    expect(useQueueStore.getState().userLane.map((t) => t.id)).toEqual(['saavn-5', 'saavn-4']);
+    expect(useQueueStore.getState().nextTrack()?.id).toBe('saavn-5');
+    expect(useQueueStore.getState().nextTrack()?.id).toBe('saavn-4');
+    expect(useQueueStore.getState().nextTrack()?.id).toBe('saavn-2');
+  });
+
+  it('blocks duplicate tracks across userLane and autoLane even when metadata differs', () => {
+    const orig = makeTrack('saavn-10', 'Minnalvala (From "Narivetta")', {
+      artist: 'Jakes Bejoy, Sid Sriram',
+      duration: 215,
+    });
+    const sameIdDiffMeta = makeTrack('saavn-10', 'Minnalvala - Official Lyric Video', {
+      artist: 'Muzik247',
+      duration: 225,
+    });
+    const diffIdSameSong = makeTrack('saavn-99', 'Minnalvala - Remix', {
+      artist: 'Jakes Bejoy',
+      duration: 217,
+    });
+    const autoSong = makeTrack('saavn-20', 'Kaathirunnu', {
+      artist: 'Shreya Ghoshal',
+      duration: 260,
+    });
+
+    const q = useQueueStore.getState();
+    expect(q.enqueue(orig)).toBe(true);
+    expect(q.enqueue(sameIdDiffMeta)).toBe(false);
+    expect(q.enqueueNext(diffIdSameSong)).toBe(false);
+    expect(useQueueStore.getState().userLane).toHaveLength(1);
+
+    // Auto lane also deduplicates internally and excludes upcoming tracks already in userLane
+    q.setActiveList([autoSong, diffIdSameSong, { ...autoSong, id: 'saavn-21', title: 'Kaathirunnu (From "Movie")', duration: 262 }], 0);
+    expect(useQueueStore.getState().autoLane.map((t) => t.id)).toEqual(['saavn-20']);
+
+    // Appending auto lane blocks duplicates too
+    const added = q.appendAutoLane([
+      diffIdSameSong,
+      makeTrack('saavn-30', 'Fresh Track', { artist: 'Fresh Artist', duration: 190 }),
+    ]);
+    expect(added).toBe(1);
+    expect(useQueueStore.getState().autoLane.map((t) => t.id)).toEqual(['saavn-20', 'saavn-30']);
+
+    // Manual add of a track already upcoming in autoLane is blocked
+    expect(q.enqueue(makeTrack('saavn-30', 'Fresh Track - Original', { artist: 'Fresh Artist', duration: 191 }))).toBe(false);
+
+    // Clicking a track after an earlier duplicate preserves activeIndex accurately
+    const tFirst = makeTrack('saavn-40', 'First Song', { artist: 'Singer X', duration: 200 });
+    const tFirstDupe = makeTrack('saavn-41', 'First Song (Remix)', { artist: 'Singer X', duration: 201 });
+    const tTarget = makeTrack('saavn-42', 'Target Song', { artist: 'Singer Y', duration: 210 });
+    q.setActiveList([tFirst, tFirstDupe, tTarget], 2);
+    expect(useQueueStore.getState().autoLane.map((t) => t.id)).toEqual(['saavn-40', 'saavn-42']);
+    expect(useQueueStore.getState().activeIndex).toBe(1);
+  });
+
+  it('preserves shuffle and repeat behavior alongside userLane priority', () => {
+    const t1 = makeTrack('saavn-a', 'Alpha', { artist: 'A', duration: 180 });
+    const t2 = makeTrack('saavn-b', 'Beta', { artist: 'B', duration: 190 });
+    const userTrack = makeTrack('saavn-u', 'User Priority', { artist: 'U', duration: 200 });
+
+    const q = useQueueStore.getState();
+    q.setActiveList([t1, t2], 0);
+    q.setRepeat('one');
+    q.enqueueNext(userTrack);
+
+    // User lane always plays first even with repeat=one, then repeat=one repeats activeIndex
+    expect(q.nextTrack()?.id).toBe('saavn-u');
+    expect(q.nextTrack()?.id).toBe('saavn-a');
+
+    q.setRepeat('all');
+    expect(q.nextTrack()?.id).toBe('saavn-b');
+    expect(q.nextTrack()?.id).toBe('saavn-a');
+
+    q.setRepeat('off');
+    q.setShuffle(true);
+    const shuffled = q.nextTrack();
+    expect(['saavn-a', 'saavn-b']).toContain(shuffled?.id);
+    expect(q.prevTrack()).not.toBeNull();
+  });
+
+  it('shows "Already in queue" toast when manual ContextMenu add is blocked as duplicate', () => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const orig = makeTrack('saavn-toast-1', 'Darshana (From "Hridayam")', {
+      artist: 'Hesham Abdul Wahab',
+      duration: 210,
+    });
+    const dupe = makeTrack('saavn-toast-2', 'Darshana - Lyric', {
+      artist: 'Hesham Abdul Wahab',
+      duration: 212,
+    });
+
+    useQueueStore.getState().enqueue(orig);
+    useUiStore.setState({
+      toastMessage: null,
+      contextMenu: { track: dupe, x: 20, y: 20 },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+
+    try {
+      act(() => {
+        root.render(createElement(ContextMenu));
+      });
+
+      const addBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Add to queue'),
+      );
+      expect(addBtn).toBeTruthy();
+
+      act(() => {
+        addBtn!.click();
+      });
+
+      expect(useUiStore.getState().toastMessage).toBe('Already in queue');
+      expect(useQueueStore.getState().userLane).toHaveLength(1);
+
+      // Reopen for Play next duplicate check
+      act(() => {
+        useUiStore.setState({
+          toastMessage: null,
+          contextMenu: { track: dupe, x: 20, y: 20 },
+        });
+      });
+      const playNextBtn = Array.from(host.querySelectorAll('button')).find((b) =>
+        b.textContent?.includes('Play next'),
+      );
+      expect(playNextBtn).toBeTruthy();
+      act(() => {
+        playNextBtn!.click();
+      });
+      expect(useUiStore.getState().toastMessage).toBe('Already in queue');
+    } finally {
+      act(() => {
+        root.unmount();
+      });
+      host.remove();
+    }
   });
 });

@@ -50,8 +50,8 @@ export function ContextMenu() {
         className={styles.menuItem}
         role="menuitem"
         onClick={() => {
-          enqueueNext(track);
-          showToast(`Playing "${track.title}" next`);
+          const added = enqueueNext(track);
+          showToast(added ? `Playing "${track.title}" next` : 'Already in queue');
           close();
         }}
       >
@@ -62,8 +62,8 @@ export function ContextMenu() {
         className={styles.menuItem}
         role="menuitem"
         onClick={() => {
-          enqueue(track);
-          showToast(`Added "${track.title}" to queue`);
+          const added = enqueue(track);
+          showToast(added ? `Added "${track.title}" to queue` : 'Already in queue');
           close();
         }}
       >
