@@ -15,6 +15,45 @@ export interface AdaptiveOffsets {
   dynamicCompression?: number;
 }
 
+export interface ReplayGainInput {
+  mode: 'off' | 'track' | 'album';
+  preampDb: number;
+  defaultUntaggedDb: number;
+  trackGainDb?: number;
+  albumGainDb?: number;
+  trackPeak?: number;
+  ceilingDb?: number;
+}
+
+/**
+ * Computes peak-safe ReplayGain adjustment in dB clamped below the limiter ceiling.
+ */
+export function computeSafeReplayGainDb(input: ReplayGainInput): number {
+  if (input.mode === 'off') return 0;
+  const rawGain =
+    input.mode === 'album'
+      ? (input.albumGainDb ?? input.trackGainDb)
+      : (input.trackGainDb ?? input.albumGainDb);
+  const baseDb = rawGain !== undefined && Number.isFinite(rawGain) ? rawGain : input.defaultUntaggedDb;
+  let totalDb = baseDb + (Number.isFinite(input.preampDb) ? input.preampDb : 0);
+
+  if (input.trackPeak && Number.isFinite(input.trackPeak) && input.trackPeak > 0) {
+    const ceilingLin = Math.pow(10, (input.ceilingDb ?? -0.5) / 20);
+    const maxSafeGainDb = 20 * Math.log10(ceilingLin / input.trackPeak);
+    if (totalDb > maxSafeGainDb) {
+      totalDb = maxSafeGainDb;
+    }
+  }
+
+  return Math.max(-24, Math.min(18, totalDb));
+}
+
+export interface TrackReplayGainContext {
+  trackGainDb?: number;
+  albumGainDb?: number;
+  trackPeak?: number;
+}
+
 export const MAX_DSP_NODES = 30;
 
 function generateHarmonicCurve(samples = 2048): Float32Array<ArrayBuffer> {
@@ -97,6 +136,9 @@ export class AudioGraph {
   private microFade = 1;
   private currentSideGain = 1;
   private currentGainReductionDb = 0;
+  private lastWorkletConfigJson = '';
+  private trackReplayGain: TrackReplayGainContext | null = null;
+  private currentReplayGainDb = 0;
 
   static async loadLimiterWorklet(ctx: BaseAudioContext): Promise<boolean> {
     if (!('audioWorklet' in ctx) || !ctx.audioWorklet) return false;
@@ -275,6 +317,14 @@ export class AudioGraph {
     this.setParam(this.deckBGain.gain, this.deckBMix * scale, durationSec);
   }
 
+  setTrackReplayGainContext(ctx: TrackReplayGainContext | null): void {
+    this.trackReplayGain = ctx;
+  }
+
+  getCurrentReplayGainDb(): number {
+    return this.currentReplayGainDb;
+  }
+
   /**
    * Single data-driven apply function: maps preset + user overrides + device profile
    * + EQ + adaptive offsets onto the permanent 29-node graph via setTargetAtTime (20-50 ms).
@@ -364,8 +414,9 @@ export class AudioGraph {
         ]
       : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 
-    // EQ bands + auto-headroom compensation
-    const eqBands = dsp.eqEnabled ? dsp.eqBands : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    // EQ bands + auto-headroom compensation (Graphic mode uses 10-band AudioGraph nodes; Parametric runs in Float64 worklet)
+    const isParametric = dsp.eqMode === 'parametric';
+    const eqBands = dsp.eqEnabled && !isParametric ? dsp.eqBands : [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
     let positiveSum = 0;
     for (let i = 0; i < 10; i++) {
       const b = eqBands[i] ?? 0;
@@ -375,7 +426,10 @@ export class AudioGraph {
 
     const filterRamp = adaptiveOn && !engineOn ? Math.max(ramp, adaptiveTimeConstant) : ramp;
     for (let i = 0; i < 10; i++) {
-      const eqVal = Math.max(-12, Math.min(12, (eqBands[i] ?? 0) + (dsp.eqEnabled ? eqHeadroomComp * 0.1 : 0)));
+      const eqVal = Math.max(
+        -12,
+        Math.min(12, (eqBands[i] ?? 0) + (dsp.eqEnabled && !isParametric ? eqHeadroomComp * 0.1 : 0)),
+      );
       const combined = Math.max(-12, Math.min(12, engineDeltas[i]! + eqVal));
       this.setParam(this.eqFilters[i]!.gain, combined, filterRamp);
     }
@@ -434,17 +488,58 @@ export class AudioGraph {
     const wetSpatial = Math.min(0.35, crossfeed * 0.3 + refl * 0.45);
     this.setParam(this.reflGain.gain, wetSpatial, 0.04);
 
-    // 5. Limiter worklet + optional LR4 multiband dynamics
+    // 5. Limiter worklet + optional LR4 multiband + Float64 PEQ/Tone/Balance/Mono/ReplayGain
+    const ceil = Math.max(-3.0, Math.min(-0.5, dsp.outputCeiling ?? -0.5));
+    const rgDb = computeSafeReplayGainDb({
+      mode: dsp.replayGainMode ?? 'off',
+      preampDb: dsp.replayGainPreampDb ?? 0,
+      defaultUntaggedDb: dsp.replayGainDefaultDb ?? -2,
+      trackGainDb: this.trackReplayGain?.trackGainDb,
+      albumGainDb: this.trackReplayGain?.albumGainDb,
+      trackPeak: this.trackReplayGain?.trackPeak,
+      ceilingDb: ceil,
+    });
+    this.currentReplayGainDb = rgDb;
+
     if ('parameters' in this.limiterNode) {
       const params = this.limiterNode.parameters;
       const ceilParam = params.get('ceilingDb');
       if (ceilParam) {
-        const ceil = Math.max(-3.0, Math.min(-0.5, dsp.outputCeiling ?? -0.5));
         this.setParam(ceilParam, ceil, 0.02);
       }
       const mbMixParam = params.get('multibandMix');
       if (mbMixParam) {
         this.setParam(mbMixParam, engineOn && dsp.multibandEnabled ? 1 : 0, 0.03);
+      }
+      const balParam = params.get('balance');
+      if (balParam) {
+        this.setParam(balParam, Math.max(-1, Math.min(1, dsp.balance ?? 0)), 0.02);
+      }
+      const monoParam = params.get('monoMix');
+      if (monoParam) {
+        this.setParam(monoParam, dsp.monoMix ? 1 : 0, 0.02);
+      }
+      const rgParam = params.get('replayGainDb');
+      if (rgParam) {
+        this.setParam(rgParam, rgDb, 0.03);
+      }
+
+      const workletConfig = {
+        type: 'dsp_config' as const,
+        peqEnabled: Boolean(dsp.eqEnabled && isParametric),
+        bands: dsp.parametricBands ?? [],
+        toneEnabled: Boolean(dsp.toneEnabled),
+        toneBassFreq: dsp.toneBassFreq ?? 100,
+        toneBassGainDb: dsp.toneBassGainDb ?? 0,
+        toneBassQ: dsp.toneBassQ ?? 0.707,
+        toneTrebleFreq: dsp.toneTrebleFreq ?? 10000,
+        toneTrebleGainDb: dsp.toneTrebleGainDb ?? 0,
+        toneTrebleQ: dsp.toneTrebleQ ?? 0.707,
+      };
+      const cfgJson = JSON.stringify(workletConfig);
+      if (cfgJson !== this.lastWorkletConfigJson) {
+        this.lastWorkletConfigJson = cfgJson;
+        this.limiterNode.port.postMessage(workletConfig);
       }
     }
   }

@@ -1,4 +1,5 @@
 import { auralisEngine } from '../engine/AudioEngine';
+import { localPlaybackRegistry } from '../local/localPlaybackRegistry';
 import { resetListenTrackerForIdentity } from '../recs/listenTracker';
 import { abortAndResetRecsForIdentity } from '../recs/recsService';
 import { bumpApiSessionEpoch } from '../services/api';
@@ -40,6 +41,7 @@ export function resetClientStoresForIdentity(
   discardQueuedEvents();
   abortAndResetRecsForIdentity();
   resetListenTrackerForIdentity();
+  localPlaybackRegistry.clearForOwnerSwitch();
 
   if (pauseAudio && auralisEngine.isPlaying()) {
     auralisEngine.pause();

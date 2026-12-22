@@ -2,10 +2,11 @@ import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { HeartIcon, PlayIcon, ShuffleIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
+import { loadContextPosition, saveContextPosition } from '../local/localLibraryDb';
 import { musicProvider } from '../providers/jiosaavn';
-import type { PlaylistDetails } from '../providers/schemas';
+import type { PlaylistDetails, Track } from '../providers/schemas';
 import { api } from '../services/api';
-import { useLibraryStore, usePlayerStore, useQueueStore, useUiStore } from '../stores';
+import { useLibraryStore, usePlayerStore, useQueueStore, useSettingsStore, useUiStore } from '../stores';
 import { artLarge } from '../utils/artwork';
 import { useHeaderTint } from '../utils/useHeaderTint';
 import styles from './Pages.module.css';
@@ -25,6 +26,8 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
   const setPlaylists = useLibraryStore((s) => s.setPlaylists);
   const likedSongs = useLibraryStore((s) => s.likedSongs);
   const favorites = useLibraryStore((s) => s.favorites);
+  const activeOwnerId = useLibraryStore((s) => s.activeOwnerId);
+  const rememberListPosition = useSettingsStore((s) => s.rememberListPosition);
 
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
@@ -90,6 +93,40 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
       </div>
     );
   }
+
+  const playPlaylistWithResume = async (startTrack?: Track) => {
+    if (tracks.length === 0) return;
+    const owner = activeOwnerId || 'anon';
+    const ctxKey = `playlist:${playlistId}`;
+    if (startTrack) {
+      await playTrackList(tracks, startTrack);
+      if (rememberListPosition) {
+        void saveContextPosition(owner, ctxKey, {
+          trackId: startTrack.id,
+          positionSec: 0,
+          updatedAt: Date.now(),
+        });
+      }
+      return;
+    }
+    if (rememberListPosition) {
+      const saved = await loadContextPosition(owner, ctxKey);
+      const match = saved ? tracks.find((t) => t.id === saved.trackId) : undefined;
+      if (match) {
+        await playTrackList(tracks, match);
+        showToast(`Resumed "${match.title}"`);
+        return;
+      }
+    }
+    await playTrackList(tracks, tracks[0]!);
+    if (rememberListPosition) {
+      void saveContextPosition(owner, ctxKey, {
+        trackId: tracks[0]!.id,
+        positionSec: 0,
+        updatedAt: Date.now(),
+      });
+    }
+  };
 
   const handleRename = async () => {
     if (!playlist) return;
@@ -162,7 +199,7 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
               type="button"
               className={styles.primaryBtn}
               disabled={tracks.length === 0}
-              onClick={() => tracks[0] && void playTrackList(tracks, tracks[0])}
+              onClick={() => void playPlaylistWithResume()}
             >
               <PlayIcon size={16} />
               <span>Play All</span>
@@ -205,7 +242,7 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
           currentTrackId={currentTrackId}
           isPlaying={isPlaying}
           favorites={favorites}
-          onPlay={(t) => void playTrackList(tracks, t)}
+          onPlay={(t) => void playPlaylistWithResume(t)}
           onToggleLike={(t) => void toggleFavorite(t)}
           onOpenMenu={(t, x, y) =>
             openContextMenu({ track: t, x, y, playlistId: isLiked ? undefined : playlist?.id })

@@ -1,16 +1,22 @@
 import type { StreamQuality, Track } from '../providers/schemas';
 
 const DB_NAME = 'auralis_v1';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
-const STORES = {
+export const DB_STORES = {
   PLAYBACK: 'playback',
   SETTINGS: 'settings',
   METADATA_CACHE: 'metadata_cache',
   ALBUM_COLORS: 'album_colors',
   REC_EVENTS: 'rec_events',
   REC_PROFILES: 'rec_profiles',
+  LOCAL_ROOTS: 'local_roots',
+  LOCAL_TRACKS: 'local_tracks',
+  LOCAL_ART: 'local_art',
+  CONTEXT_POSITIONS: 'context_positions',
 } as const;
+
+const STORES = DB_STORES;
 
 const METADATA_CACHE_MAX = 200;
 const ALBUM_COLORS_MAX = 150;
@@ -46,7 +52,7 @@ export interface AlbumColorEntry {
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
-function openDb(): Promise<IDBDatabase> {
+export function openDb(): Promise<IDBDatabase> {
   if (typeof indexedDB === 'undefined') {
     return Promise.reject(new Error('IndexedDB unavailable'));
   }
@@ -77,6 +83,22 @@ function openDb(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains(STORES.REC_PROFILES)) {
         db.createObjectStore(STORES.REC_PROFILES);
       }
+      if (!db.objectStoreNames.contains(STORES.LOCAL_ROOTS)) {
+        const rootStore = db.createObjectStore(STORES.LOCAL_ROOTS, { keyPath: 'storageKey' });
+        rootStore.createIndex('ownerId', 'ownerId', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.LOCAL_TRACKS)) {
+        const trackStore = db.createObjectStore(STORES.LOCAL_TRACKS, { keyPath: 'storageKey' });
+        trackStore.createIndex('ownerId', 'ownerId', { unique: false });
+        trackStore.createIndex('rootKey', 'rootKey', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.LOCAL_ART)) {
+        const artStore = db.createObjectStore(STORES.LOCAL_ART, { keyPath: 'storageKey' });
+        artStore.createIndex('updatedAt', 'updatedAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORES.CONTEXT_POSITIONS)) {
+        db.createObjectStore(STORES.CONTEXT_POSITIONS);
+      }
     };
 
     req.onsuccess = () => resolve(req.result);
@@ -89,7 +111,7 @@ function openDb(): Promise<IDBDatabase> {
   return dbPromise;
 }
 
-function idbGet<T>(storeName: string, key: IDBValidKey): Promise<T | null> {
+export function idbGet<T>(storeName: string, key: IDBValidKey): Promise<T | null> {
   return openDb().then(
     (db) =>
       new Promise((resolve, reject) => {
@@ -101,7 +123,7 @@ function idbGet<T>(storeName: string, key: IDBValidKey): Promise<T | null> {
   );
 }
 
-function idbPut<T>(storeName: string, value: T, key?: IDBValidKey): Promise<void> {
+export function idbPut<T>(storeName: string, value: T, key?: IDBValidKey): Promise<void> {
   return openDb().then(
     (db) =>
       new Promise((resolve, reject) => {
@@ -118,7 +140,7 @@ function idbPut<T>(storeName: string, value: T, key?: IDBValidKey): Promise<void
   );
 }
 
-function trimStoreByIndex(storeName: string, indexName: string, maxEntries: number): Promise<void> {
+export function trimStoreByIndex(storeName: string, indexName: string, maxEntries: number): Promise<void> {
   return openDb().then(
     (db) =>
       new Promise((resolve, reject) => {
@@ -230,7 +252,7 @@ export async function saveAlbumColorToDb(entry: AlbumColorEntry): Promise<void> 
   }
 }
 
-function idbDelete(storeName: string, key: IDBValidKey): Promise<void> {
+export function idbDelete(storeName: string, key: IDBValidKey): Promise<void> {
   return openDb().then(
     (db) =>
       new Promise((resolve, reject) => {

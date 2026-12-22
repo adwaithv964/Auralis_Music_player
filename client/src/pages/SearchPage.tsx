@@ -161,6 +161,7 @@ export function SearchPage() {
   const navigate = useUiStore((s) => s.navigate);
 
   const favorites = useLibraryStore((s) => s.favorites);
+  const localTracks = useLibraryStore((s) => s.localTracks);
   const currentTrackId = usePlayerStore((s) => s.currentTrack?.id);
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
@@ -269,6 +270,22 @@ export function SearchPage() {
   }, [reqKey, trimmed, effectiveLang, activeTile, userId]);
 
   const songs: Track[] = useMemo(() => result?.songs ?? [], [result]);
+  const localMatches: Track[] = useMemo(() => {
+    const q = trimmed.toLowerCase();
+    if (!q) return [];
+    return localTracks
+      .filter((t) => {
+        if (t.sourceType !== 'local') return false;
+        const folder = ((t as Track & { folderPath?: string }).folderPath || '').toLowerCase();
+        return (
+          t.title.toLowerCase().includes(q) ||
+          t.artist.toLowerCase().includes(q) ||
+          (t.album || '').toLowerCase().includes(q) ||
+          folder.includes(q)
+        );
+      })
+      .slice(0, 40);
+  }, [localTracks, trimmed]);
   const artists: SearchArtist[] = useMemo(() => result?.artists ?? [], [result]);
   const albums: SearchAlbum[] = useMemo(() => result?.albums ?? [], [result]);
   const playlists: SearchPlaylist[] = useMemo(() => result?.playlists ?? [], [result]);
@@ -276,7 +293,7 @@ export function SearchPage() {
   const hiddenByLanguageCount = result?.hiddenByLanguageCount ?? 0;
   const suggestions = result?.suggestions ?? [];
 
-  const totalHits = songs.length + artists.length + albums.length + playlists.length;
+  const totalHits = songs.length + artists.length + albums.length + playlists.length + localMatches.length;
   const topFourSongs = songs.slice(0, 4);
 
   const handleClearAll = () => {
@@ -604,6 +621,41 @@ export function SearchPage() {
                 ))}
               </div>
             </div>
+          )}
+
+          {localMatches.length > 0 && (activeTab === 'all' || activeTab === 'songs') && (
+            <section className={styles.shelf} aria-label="Local library matches">
+              <div className={styles.shelfHeader}>
+                <h2 className={styles.shelfTitle}>Local Library ({localMatches.length})</h2>
+              </div>
+              {localMatches.length > 10 ? (
+                <VirtualTrackList
+                  tracks={localMatches}
+                  currentTrackId={currentTrackId}
+                  isPlaying={isPlaying}
+                  favorites={favorites}
+                  onPlay={(track) => void playTrackList(localMatches, track)}
+                  onToggleLike={(track) => void toggleFavorite(track)}
+                  onOpenMenu={(track, x, y) => openContextMenu({ track, x, y })}
+                />
+              ) : (
+                <div>
+                  {localMatches.map((t, idx) => (
+                    <TrackRow
+                      key={t.id}
+                      track={t}
+                      index={idx}
+                      isActive={currentTrackId === t.id}
+                      isPlaying={isPlaying}
+                      isLiked={favorites.includes(t.id)}
+                      onPlay={(track) => void playTrackList(localMatches, track)}
+                      onToggleLike={(track) => void toggleFavorite(track)}
+                      onOpenMenu={(track, x, y) => openContextMenu({ track, x, y })}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
           )}
 
           {totalHits > 0 && activeTab === 'all' && (

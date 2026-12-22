@@ -1,4 +1,5 @@
 import { ARTIST_CACHE_TTL_MS, ARTIST_CACHE_VERSION, MOOD_CACHE_TTL_MS, MOOD_CACHE_VERSION } from '../config/moods.config';
+import { localPlaybackRegistry } from '../local/localPlaybackRegistry';
 import {
   getMetadataCache,
   setMetadataCache,
@@ -320,11 +321,21 @@ export class JioSaavnProvider implements MusicProvider {
    * Never caches audio streams; direct CDN streaming only.
    */
   async streamUrl(
-    _id: string,
+    id: string,
     quality: StreamQuality = '320',
     hint?: Partial<Track>,
     signal?: AbortSignal,
   ): Promise<StreamResolution> {
+    if (hint?.sourceType === 'local' || id.startsWith('local-')) {
+      const resolved = await localPlaybackRegistry.resolvePlaybackUrl(id);
+      return {
+        url: resolved.url,
+        quality,
+        contentType: resolved.mimeType,
+        via: 'local',
+      };
+    }
+
     const existing = hint?.previewUrl || hint?.streamUrl || '';
     if (existing.includes('saavncdn.com')) {
       return {

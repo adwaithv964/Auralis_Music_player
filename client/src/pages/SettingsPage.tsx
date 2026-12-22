@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { MUSIC_LANGUAGES, normalizeMusicLanguages } from '../config/musicLanguages';
 import { useAuth } from '../context/useAuth';
+import { auralisEngine } from '../engine/AudioEngine';
 import { MASTER_PROFILES } from '../engine/presets';
 import { api } from '../services/api';
 import {
@@ -197,6 +198,8 @@ export function SettingsPage() {
   const gapless = useSettingsStore((s) => s.gapless);
   const includeAltVersionsInQueue = useSettingsStore((s) => s.includeAltVersionsInQueue);
   const rememberAlbumPreset = useSettingsStore((s) => s.rememberAlbumPreset);
+  const rememberListPosition = useSettingsStore((s) => s.rememberListPosition);
+  const localScanMinDurationSec = useSettingsStore((s) => s.localScanMinDurationSec);
   const defaultPresetId = useSettingsStore((s) => s.defaultPresetId);
   const sleepTimer = useSettingsStore((s) => s.sleepTimer);
   const appVersion = useSettingsStore((s) => s.appVersion);
@@ -464,6 +467,33 @@ export function SettingsPage() {
             >
               {rememberAlbumPreset ? 'On' : 'Off'}
             </button>
+          </div>
+
+          <div className={styles.settingRow}>
+            <span>Remember folder &amp; playlist position</span>
+            <button
+              type="button"
+              className={`${styles.chip} ${rememberListPosition ? styles.chipActive : ''}`}
+              aria-pressed={rememberListPosition}
+              onClick={() => updateSettings({ rememberListPosition: !rememberListPosition })}
+            >
+              {rememberListPosition ? 'On' : 'Off'}
+            </button>
+          </div>
+
+          <div className={styles.settingRow}>
+            <label htmlFor="settings-local-min-dur">Skip short local clips</label>
+            <select
+              id="settings-local-min-dur"
+              className={styles.sortSelect}
+              value={localScanMinDurationSec}
+              onChange={(e) => updateSettings({ localScanMinDurationSec: Number(e.target.value) })}
+            >
+              <option value={0}>Off (include all)</option>
+              <option value={5}>Under 5 seconds</option>
+              <option value={15}>Under 15 seconds</option>
+              <option value={30}>Under 30 seconds</option>
+            </select>
           </div>
 
           <div className={styles.settingRow}>
@@ -839,6 +869,12 @@ export function SettingsPage() {
           <div className={styles.settingRow}>
             <span className={styles.quickSub}>Build version</span>
             <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 13 }}>{appVersion}</span>
+          </div>
+          <div className={styles.settingRow}>
+            <span className={styles.quickSub}>Audio output rate</span>
+            <span style={{ fontVariantNumeric: 'tabular-nums', fontSize: 13 }}>
+              {(auralisEngine.getDiagnostics().sampleRate / 1000).toFixed(1)} kHz · {auralisEngine.getDiagnostics().ctxState}
+            </span>
           </div>
         </section>
       </div>

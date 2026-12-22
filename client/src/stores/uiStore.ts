@@ -37,7 +37,7 @@ export interface AppRoute {
   id?: string;
 }
 
-export type LibraryFilter = 'all' | 'playlists' | 'albums' | 'artists';
+export type LibraryFilter = 'all' | 'playlists' | 'folders' | 'albums' | 'artists';
 export type LibrarySort = 'recent' | 'alpha' | 'count';
 export type RightPanelMode = 'closed' | 'now' | 'queue';
 export type OverlaySheetTab = 'art' | 'video' | 'queue';

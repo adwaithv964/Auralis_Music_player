@@ -8,6 +8,7 @@ import { PlaylistPage } from '../../pages/PlaylistPage';
 import { SearchPage } from '../../pages/SearchPage';
 import { SettingsPage } from '../../pages/SettingsPage';
 import { useAuth } from '../../context/useAuth';
+import { hydrateLocalLibraryTracks } from '../../local/localScanner';
 import { migrateLegacyClientState } from '../../persistence/migrate';
 import { toOwnerKey } from '../../persistence/identitySession';
 import { initListenTracker } from '../../recs/listenTracker';
@@ -53,6 +54,7 @@ export function AppShell() {
 
   const currentTrackArtwork = usePlayerStore((s) => s.currentTrack?.artworkUrl);
   const hydrateFromBootstrap = useLibraryStore((s) => s.hydrateFromBootstrap);
+  const setLocalLibrary = useLibraryStore((s) => s.setLocalLibrary);
   const setPlaylists = useLibraryStore((s) => s.setPlaylists);
   const conn = useConnectivity();
   const isOfflineBannerVisible = conn.probeFailed;
@@ -104,8 +106,9 @@ export function AppShell() {
 
     const init = async () => {
       try {
-        const [localState, bootRes, plRes] = await Promise.allSettled([
+        const [localState, deviceLocal, bootRes, plRes] = await Promise.allSettled([
           migrateLegacyClientState(ownerKey),
+          hydrateLocalLibraryTracks(ownerKey),
           api.fetchBootstrap(),
           api.getPlaylists(),
         ]);
@@ -121,6 +124,9 @@ export function AppShell() {
 
         if (bootRes.status === 'fulfilled') {
           hydrateFromBootstrap(bootRes.value);
+        }
+        if (deviceLocal.status === 'fulfilled') {
+          setLocalLibrary(deviceLocal.value.roots, deviceLocal.value.tracks);
         }
         if (plRes.status === 'fulfilled' && Array.isArray(plRes.value.playlists)) {
           setPlaylists(plRes.value.playlists);
@@ -140,7 +146,7 @@ export function AppShell() {
     return () => {
       active = false;
     };
-  }, [currentUser?.id, hydrateFromBootstrap, hydrateSettings, loadHomeData, loadPickedForYou, setPlaylists]);
+  }, [currentUser?.id, hydrateFromBootstrap, hydrateSettings, loadHomeData, loadPickedForYou, setLocalLibrary, setPlaylists]);
 
   // Listen to OS theme preference when theme === 'system'
   useEffect(() => {

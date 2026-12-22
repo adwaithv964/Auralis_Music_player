@@ -2,6 +2,11 @@ import { musicProvider } from '../providers/jiosaavn';
 import type { StreamQuality, Track } from '../providers/schemas';
 import { connectivity } from '../services/connectivity';
 import { trackPlayEvent } from '../services/events';
+import {
+  applySinkIdToElements,
+  enumerateAudioOutputDevices,
+  resolveBindingForDevice,
+} from '../services/outputDevices';
 import { useLibraryStore } from '../stores/libraryStore';
 import {
   usePlaybackClockStore,
@@ -269,6 +274,109 @@ export class AuralisAudioEngine {
     return this.dspBypassedForStability;
   }
 
+  private syncTrackReplayGain(track: Track | null): void {
+    if (!this.graph) return;
+    const rec = track as (Track & {
+      replayGainTrackDb?: number;
+      replayGainAlbumDb?: number;
+      replayGainPeak?: number;
+    }) | null;
+    this.graph.setTrackReplayGainContext(
+      rec
+        ? {
+            trackGainDb: rec.replayGainTrackDb,
+            albumGainDb: rec.replayGainAlbumDb,
+            trackPeak: rec.replayGainPeak,
+          }
+        : null,
+    );
+    if (!this.dspBypassedForStability) {
+      this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
+    }
+  }
+
+  async setOutputSinkDevice(deviceId: string): Promise<{ supported: boolean; applied: boolean; error?: string }> {
+    return applySinkIdToElements(
+      [this.decks.A.el, this.decks.B.el] as Array<HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }>,
+      deviceId,
+    );
+  }
+
+  async applyOutputDeviceBinding(deviceId?: string): Promise<void> {
+    const st = useSettingsStore.getState();
+    const devices = await enumerateAudioOutputDevices();
+    const targetId = deviceId || st.outputDeviceId || 'default';
+    const match = devices.find((d) => d.deviceId === targetId) ?? devices[0];
+    if (!match) return;
+    const binding = resolveBindingForDevice(match.deviceId, match.category, st.deviceBindings);
+    if (!binding) return;
+    const patch: Partial<typeof st.dsp> = {};
+    if (binding.deviceProfile && binding.deviceProfile !== st.dsp.deviceProfile) {
+      patch.deviceProfile = binding.deviceProfile;
+      patch.soundEngineEnabled = true;
+    }
+    if (binding.eqPresetId) {
+      const custom = st.dsp.customEqPresets.find((p) => p.id === binding.eqPresetId);
+      const builtin = custom ? null : (await import('./presets')).EQ_PRESETS.find((p) => p.id === binding.eqPresetId);
+      if (custom) {
+        patch.eqEnabled = true;
+        patch.activeEqPreset = custom.id;
+        patch.eqMode = custom.eqMode ?? 'graphic';
+        patch.eqBands = [...custom.bands];
+        if (custom.parametricBands) patch.parametricBands = custom.parametricBands;
+        if (custom.preampDb !== undefined) patch.inputGain = Math.max(-12, Math.min(6, custom.preampDb));
+      } else if (builtin) {
+        patch.eqEnabled = true;
+        patch.activeEqPreset = builtin.id;
+        patch.eqMode = 'graphic';
+        patch.eqBands = [...builtin.bands];
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      st.updateDsp(patch);
+    }
+  }
+
+  getDiagnostics(): {
+    ctxState: string;
+    sampleRate: number;
+    baseLatencyMs: number | null;
+    outputLatencyMs: number | null;
+    nodeCount: number;
+    limiterGrDb: number;
+    peakDb: number;
+    rmsDb: number;
+    activeDeck: DeckId;
+    quality: StreamQuality;
+    bufferedAheadSec: number;
+    trackReplayGainDb: number;
+    dspBypassed: boolean;
+  } {
+    const metrics = this.graph?.getMeasuredMetrics();
+    const ctxAny = this.ctx as (AudioContext & { baseLatency?: number; outputLatency?: number }) | null;
+    return {
+      ctxState: this.ctx?.state ?? 'uninitialized',
+      sampleRate: this.ctx?.sampleRate ?? 48000,
+      baseLatencyMs:
+        typeof ctxAny?.baseLatency === 'number' && Number.isFinite(ctxAny.baseLatency)
+          ? Math.round(ctxAny.baseLatency * 1000 * 10) / 10
+          : null,
+      outputLatencyMs:
+        typeof ctxAny?.outputLatency === 'number' && Number.isFinite(ctxAny.outputLatency)
+          ? Math.round(ctxAny.outputLatency * 1000 * 10) / 10
+          : null,
+      nodeCount: this.graph?.nodeCount ?? 29,
+      limiterGrDb: metrics?.gainReductionDb ?? 0,
+      peakDb: metrics?.peakDb ?? -90,
+      rmsDb: metrics && metrics.rms > 0 ? Math.round(20 * Math.log10(metrics.rms) * 10) / 10 : -90,
+      activeDeck: this.activeDeckId,
+      quality: usePlayerStore.getState().quality,
+      bufferedAheadSec: Math.round(getBufferedAhead(this.activeDeck.el) * 10) / 10,
+      trackReplayGainDb: Math.round((this.graph?.getCurrentReplayGainDb() ?? 0) * 10) / 10,
+      dspBypassed: this.dspBypassedForStability,
+    };
+  }
+
   private enableStabilityBypass(): void {
     if (!this.ctx || !this.graph || this.dspBypassedForStability) return;
     this.dspBypassedForStability = true;
@@ -390,7 +498,13 @@ export class AuralisAudioEngine {
       }
 
       this.graph.setDeckMix(this.activeDeckId === 'A' ? 1 : 0, this.activeDeckId === 'B' ? 1 : 0, 0.01);
+      this.syncTrackReplayGain(usePlayerStore.getState().currentTrack);
       this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
+
+      const savedSinkId = useSettingsStore.getState().outputDeviceId;
+      if (savedSinkId && savedSinkId !== 'default') {
+        void this.setOutputSinkDevice(savedSinkId);
+      }
 
       if (!this.settingsUnsub) {
         let prevDsp = useSettingsStore.getState().dsp;
@@ -537,6 +651,7 @@ export class AuralisAudioEngine {
     const mediaDevices = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
     const onDeviceChange = () => {
       resumeIfNeeded();
+      void this.applyOutputDeviceBinding();
       if (this.graph && !this.dspBypassedForStability) {
         this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
       }
@@ -888,7 +1003,7 @@ export class AuralisAudioEngine {
     const next = this.peekNextTrack();
     if (!next || this.preloadingTrackId === next.id) return;
     if (this.standbyDeck.trackId === next.id && this.standbyDeck.preloaded) return;
-    if (connectivity.isOffline()) return;
+    if (connectivity.isOffline() && next.sourceType !== 'local') return;
 
     this.preloadingTrackId = next.id;
     try {
@@ -946,6 +1061,7 @@ export class AuralisAudioEngine {
 
       usePlayerStore.getState().setActiveDeck(inSlot.id);
       usePlayerStore.getState().setTrack(next);
+      this.syncTrackReplayGain(next);
       if (this.eventTrack && !this.sentComplete) {
         this.sentComplete = true;
         trackPlayEvent('play_complete', this.eventTrack, outSlot.el.currentTime || 0);
@@ -1171,6 +1287,7 @@ export class AuralisAudioEngine {
     usePlaybackClockStore.getState().setClock(startPositionSec, track.duration || 0, 0);
 
     this.intelligence.reset(track.id);
+    this.syncTrackReplayGain(track);
     this.updateMediaSessionMetadata(track);
     this.applyAlbumPresetForTrack(track);
 

@@ -7,6 +7,7 @@ export {
   type DefaultRightPanelMode,
   type DensityMode,
   type IntensityMode,
+  type ReplayGainMode,
   type SpatialMode,
   type ThemeMode,
 } from './settingsStore';

@@ -517,4 +517,59 @@ describe('AuralisAudioEngine background & network resilience', () => {
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     engine.dispose();
   });
+
+  it('computes peak-safe ReplayGain linear gain and clamps overshoot below ceiling', async () => {
+    const { computeSafeReplayGainDb } = await import('./AudioGraph');
+    expect(
+      computeSafeReplayGainDb({
+        mode: 'track',
+        preampDb: 0,
+        defaultUntaggedDb: -2,
+        trackGainDb: -6,
+        trackPeak: 0.9,
+      }),
+    ).toBeCloseTo(-6, 2);
+
+    // +6 dB gain on a 0.9 peak file would clip (>0.944 ceiling); must clamp to ~0.41 dB headroom
+    const clamped = computeSafeReplayGainDb({
+      mode: 'track',
+      preampDb: 0,
+      defaultUntaggedDb: 0,
+      trackGainDb: 6,
+      trackPeak: 0.9,
+    });
+    expect(clamped).toBeLessThan(0.5);
+
+    // Untagged track uses defaultUntaggedDb when mode !== 'off'
+    expect(
+      computeSafeReplayGainDb({
+        mode: 'track',
+        preampDb: 1,
+        defaultUntaggedDb: -3,
+      }),
+    ).toBeCloseTo(-2, 2);
+  });
+
+  it('resolves local- tracks via localPlaybackRegistry inside JioSaavnAdapter streamUrl', async () => {
+    const { localPlaybackRegistry } = await import('../local/localPlaybackRegistry');
+    const origCreate = URL.createObjectURL;
+    const origRevoke = URL.revokeObjectURL;
+    URL.createObjectURL = () => 'blob:auralis/local-123';
+    URL.revokeObjectURL = () => {};
+    try {
+      const f = new File([new Uint8Array(2048)], 'local.flac', { type: 'audio/flac' });
+      localPlaybackRegistry.registerFile('local-test-123', f);
+      const res = await musicProvider.streamUrl('local-test-123', '320', {
+        id: 'local-test-123',
+        sourceType: 'local',
+        title: 'Local FLAC',
+      });
+      expect(res.url).toBe('blob:auralis/local-123');
+      expect(res.via).toBe('local');
+    } finally {
+      localPlaybackRegistry.revokeAll();
+      URL.createObjectURL = origCreate;
+      URL.revokeObjectURL = origRevoke;
+    }
+  });
 });

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { LocalRootRecord } from '../local/localLibraryDb';
 import type { PlaylistDetails, Track } from '../providers/schemas';
 
 export interface LibraryState {
@@ -8,6 +9,7 @@ export interface LibraryState {
   playlists: PlaylistDetails[];
   playHistory: Track[];
   localTracks: Track[];
+  localRoots: LocalRootRecord[];
   excludedIds: string[];
   hydrateFromBootstrap: (data: {
     tracks?: Track[];
@@ -17,6 +19,7 @@ export interface LibraryState {
     playlists?: PlaylistDetails[];
     excludedIds?: string[];
   }) => void;
+  setLocalLibrary: (roots: LocalRootRecord[], tracks: Track[]) => void;
   setFavorites: (favorites: string[]) => void;
   setLikedSongs: (likedSongs: Track[]) => void;
   setPlaylists: (playlists: PlaylistDetails[]) => void;
@@ -32,16 +35,30 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   playlists: [],
   playHistory: [],
   localTracks: [],
+  localRoots: [],
   excludedIds: [],
 
   hydrateFromBootstrap: (data) =>
-    set({
-      localTracks: data.tracks ?? [],
-      favorites: data.favorites ?? [],
-      likedSongs: data.likedSongs ?? [],
-      playHistory: data.history ?? [],
-      playlists: data.playlists ?? [],
-      excludedIds: data.excludedIds ?? [],
+    set((state) => {
+      const deviceLocal = state.localTracks.filter((t) => t.sourceType === 'local');
+      const incoming = (data.tracks ?? []).filter((t) => t.sourceType !== 'local');
+      return {
+        localTracks: [...deviceLocal, ...incoming],
+        favorites: data.favorites ?? [],
+        likedSongs: data.likedSongs ?? [],
+        playHistory: data.history ?? [],
+        playlists: data.playlists ?? [],
+        excludedIds: data.excludedIds ?? [],
+      };
+    }),
+
+  setLocalLibrary: (roots, tracks) =>
+    set((state) => {
+      const remoteLocal = state.localTracks.filter((t) => t.sourceType !== 'local');
+      return {
+        localRoots: roots,
+        localTracks: [...tracks, ...remoteLocal],
+      };
     }),
 
   setFavorites: (favorites) => set({ favorites }),
@@ -72,6 +89,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       playlists: [],
       playHistory: [],
       localTracks: [],
+      localRoots: [],
       excludedIds: [],
     }),
 }));

@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react';
 import { auralisEngine } from '../../engine/AudioEngine';
 import { DEVICE_PROFILES, MASTER_PROFILES, getPresetById } from '../../engine/presets';
+import {
+  enumerateAudioOutputDevices,
+  supportsSetSinkId,
+  type AudioOutputDeviceInfo,
+} from '../../services/outputDevices';
 import { usePlayerStore, useSettingsStore, useUiStore } from '../../stores';
 import { CloseIcon, SlidersIcon } from '../ui/Icons';
 import styles from './SoundSheet.module.css';
@@ -26,12 +31,14 @@ export function SoundSheet() {
   const dsp = useSettingsStore((s) => s.dsp);
   const rememberAlbumPreset = useSettingsStore((s) => s.rememberAlbumPreset);
   const albumPresets = useSettingsStore((s) => s.albumPresets);
+  const outputDeviceId = useSettingsStore((s) => s.outputDeviceId);
   const updateDsp = useSettingsStore((s) => s.updateDsp);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
 
   const [showAllPresets, setShowAllPresets] = useState(false);
   const [hasOpened, setHasOpened] = useState(false);
-  const [metrics, setMetrics] = useState({ peakDb: -60, gainReductionDb: 0, nodeCount: 29 });
+  const [outputDevices, setOutputDevices] = useState<AudioOutputDeviceInfo[]>([]);
+  const [diag, setDiag] = useState(() => auralisEngine.getDiagnostics());
 
   if (open && !hasOpened) {
     setHasOpened(true);
@@ -48,16 +55,10 @@ export function SoundSheet() {
 
   useEffect(() => {
     if (!open) return;
+    void enumerateAudioOutputDevices().then(setOutputDevices);
     const read = () => {
       if (document.visibilityState !== 'visible') return;
-      const g = auralisEngine.graph;
-      if (!g) return;
-      const m = g.getMeasuredMetrics();
-      setMetrics({
-        peakDb: Number.isFinite(m.peakDb) ? Math.round(m.peakDb * 10) / 10 : -60,
-        gainReductionDb: Number.isFinite(m.gainReductionDb) ? Math.round(m.gainReductionDb * 10) / 10 : 0,
-        nodeCount: g.nodeCount,
-      });
+      setDiag(auralisEngine.getDiagnostics());
     };
     let id: number | null = null;
     const stop = () => {
@@ -120,7 +121,9 @@ export function SoundSheet() {
           <div className={styles.titleGroup}>
             <h2 className={styles.title}>Sound</h2>
             <p className={styles.subtitle}>
-              {dsp.soundEngineEnabled ? `Active: ${activePreset.name}` : 'Bypassed — original audio'}
+              {dsp.soundEngineEnabled
+                ? `Active: ${activePreset.name}${dsp.eqMode === 'parametric' && dsp.eqEnabled ? ' · Parametric EQ' : ''}${dsp.monoMix ? ' · Mono' : ''}`
+                : 'Bypassed — original audio'}
             </p>
           </div>
           <button
@@ -274,6 +277,32 @@ export function SoundSheet() {
                 </option>
               ))}
             </select>
+            {supportsSetSinkId() && outputDevices.length > 0 && (
+              <select
+                aria-label="Audio output device"
+                className={styles.select}
+                style={{ marginTop: 8 }}
+                value={outputDeviceId}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  updateSettings({ outputDeviceId: id });
+                  void auralisEngine.setOutputSinkDevice(id).then((res) => {
+                    if (res.applied) {
+                      void auralisEngine.applyOutputDeviceBinding(id);
+                      showToast('Switched audio output device');
+                    } else if (res.error) {
+                      showToast(res.error);
+                    }
+                  });
+                }}
+              >
+                {outputDevices.map((dev) => (
+                  <option key={dev.deviceId} value={dev.deviceId}>
+                    {dev.label}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
 
           {/* 6. Loudness match */}
@@ -365,10 +394,15 @@ export function SoundSheet() {
           {/* Technical telemetry hidden under collapsed Diagnostics */}
           <details className={styles.diagnostics}>
             <summary className={styles.diagnosticsSummary}>Diagnostics</summary>
-            <div className={styles.metricsStrip} aria-label="Measured limiter telemetry">
-              <span>Graph {metrics.nodeCount}/30 nodes</span>
-              <span>Peak {metrics.peakDb.toFixed(1)} dBFS</span>
-              <span>Limiter {metrics.gainReductionDb.toFixed(1)} dB (-0.5 ceil)</span>
+            <div className={styles.metricsStrip} aria-label="Measured audio diagnostics">
+              <span>{(diag.sampleRate / 1000).toFixed(1)} kHz ({diag.ctxState})</span>
+              <span>Graph {diag.nodeCount}/30 nodes</span>
+              <span>Peak {diag.peakDb.toFixed(1)} dBFS</span>
+              <span>Limiter {diag.limiterGrDb.toFixed(1)} dB (-0.5 ceil)</span>
+              {diag.outputLatencyMs !== null && <span>Latency {diag.outputLatencyMs} ms</span>}
+              {diag.trackReplayGainDb !== 0 && (
+                <span>RG {diag.trackReplayGainDb > 0 ? '+' : ''}{diag.trackReplayGainDb} dB</span>
+              )}
             </div>
           </details>
         </div>

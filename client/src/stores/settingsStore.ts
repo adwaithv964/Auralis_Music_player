@@ -6,6 +6,8 @@ import {
 import { saveSettingsToDb } from '../persistence/db';
 import type { MigratedLegacySettings } from '../persistence/migrate';
 import { api } from '../services/api';
+import type { DeviceOutputBinding } from '../services/outputDevices';
+import type { ParametricBand } from '../utils/autoEqParser';
 
 export type ThemeMode = 'dark' | 'light' | 'system';
 export type AccentMode = 'artwork' | 'turmeric' | 'terracotta' | 'sage' | 'slate';
@@ -19,7 +21,12 @@ export interface CustomEqPreset {
   id: string;
   name: string;
   bands: number[];
+  eqMode?: 'graphic' | 'parametric';
+  parametricBands?: ParametricBand[];
+  preampDb?: number;
 }
+
+export type ReplayGainMode = 'off' | 'track' | 'album';
 
 export interface DspPreferences {
   overallProcessingEnabled: boolean;
@@ -31,9 +38,23 @@ export interface DspPreferences {
   deviceProfile: string;
   loudnessMatch: boolean;
   eqEnabled: boolean;
+  eqMode?: 'graphic' | 'parametric';
   activeEqPreset: string;
   eqBands: number[];
+  parametricBands?: ParametricBand[];
   customEqPresets: CustomEqPreset[];
+  toneEnabled?: boolean;
+  toneBassFreq?: number;
+  toneBassGainDb?: number;
+  toneBassQ?: number;
+  toneTrebleFreq?: number;
+  toneTrebleGainDb?: number;
+  toneTrebleQ?: number;
+  balance?: number;
+  monoMix?: boolean;
+  replayGainMode?: ReplayGainMode;
+  replayGainPreampDb?: number;
+  replayGainDefaultDb?: number;
   spatialEnabled: boolean;
   spatialMode: SpatialMode;
   stereoWidth: number;
@@ -89,6 +110,11 @@ export interface SettingsState {
   gapless: boolean;
   videoCompanionEnabled: boolean;
   rememberAlbumPreset: boolean;
+  rememberListPosition: boolean;
+  localScanMinDurationSec: number;
+  outputDeviceId: string;
+  deviceBindings: Record<string, DeviceOutputBinding>;
+  visLatencyMs: number;
   defaultPresetId: string;
   albumPresets: Record<string, string>;
   includeAltVersionsInQueue: boolean;
@@ -129,9 +155,23 @@ const DEFAULT_DSP: DspPreferences = {
   deviceProfile: 'universal',
   loudnessMatch: false,
   eqEnabled: false,
+  eqMode: 'graphic',
   activeEqPreset: 'flat',
   eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  parametricBands: [],
   customEqPresets: [],
+  toneEnabled: false,
+  toneBassFreq: 100,
+  toneBassGainDb: 0,
+  toneBassQ: 0.707,
+  toneTrebleFreq: 10000,
+  toneTrebleGainDb: 0,
+  toneTrebleQ: 0.707,
+  balance: 0,
+  monoMix: false,
+  replayGainMode: 'off',
+  replayGainPreampDb: 0,
+  replayGainDefaultDb: -2,
   spatialEnabled: false,
   spatialMode: 'wide',
   stereoWidth: 1.3,
@@ -280,6 +320,11 @@ const DEFAULT_SETTINGS_VALUES = {
   gapless: true,
   videoCompanionEnabled: false,
   rememberAlbumPreset: true,
+  rememberListPosition: true,
+  localScanMinDurationSec: 5,
+  outputDeviceId: 'default',
+  deviceBindings: {} as Record<string, DeviceOutputBinding>,
+  visLatencyMs: 0,
   defaultPresetId: 'reference',
   albumPresets: {} as Record<string, string>,
   includeAltVersionsInQueue: false,
