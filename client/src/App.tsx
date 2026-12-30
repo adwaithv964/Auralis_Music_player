@@ -41,7 +41,10 @@ function LoadingSpinner() {
           animation: 'auralisSpin 0.75s linear infinite',
         }}
       />
-      <style>{`@keyframes auralisSpin { to { transform: rotate(360deg); } }`}</style>
+      <p style={{ position: 'absolute', top: 'calc(50% + 32px)', margin: 0, fontSize: 14, opacity: 0, animation: 'auralisSlow 0.3s 6s forwards' }}>
+        Connecting to Auralis…
+      </p>
+      <style>{`@keyframes auralisSpin { to { transform: rotate(360deg); } } @keyframes auralisSlow { to { opacity: 1; } }`}</style>
     </div>
   );
 }

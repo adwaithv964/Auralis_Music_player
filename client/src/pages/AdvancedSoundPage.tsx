@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { auralisEngine } from '../engine/AudioEngine';
+import { auralisEngine, mountPhoneSound } from '../engine/AudioEngine';
 import { runDspValidationSuite, type DspValidationResult } from '../engine/dspValidator';
 import {
   DEVICE_PROFILES,
-  EQ_BAND_LABELS,
   EQ_PRESETS,
   INTENSITY_MODES,
   MASTER_PROFILES,
-  SPATIAL_MODES,
 } from '../engine/presets';
-import { usePlayerStore, useSettingsStore, useUiStore, type IntensityMode, type SpatialMode } from '../stores';
+import { usePlayerStore, useSettingsStore, useUiStore, type IntensityMode } from '../stores';
+import { EqCurve } from '../components/sound/EqCurve';
+import { SpacePicker } from '../components/sound/SpacePicker';
+import { SafeRange } from '../components/ui/SafeRange';
 import styles from './AdvancedSoundPage.module.css';
+
+const LOCK_KEY = 'auralis:sliders_locked';
 
 export default function AdvancedSoundPage() {
   const showToast = useUiStore((s) => s.showToast);
@@ -23,6 +26,8 @@ export default function AdvancedSoundPage() {
   const updateDsp = useSettingsStore((s) => s.updateDsp);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const inPhoneApp = Boolean(window.__auralisNative);
+  const [locked, setLocked] = useState(() => Boolean(localStorage.getItem(LOCK_KEY)));
   const [customName, setCustomName] = useState('');
   const [metrics, setMetrics] = useState({
     nodeCount: 29,
@@ -93,6 +98,7 @@ export default function AdvancedSoundPage() {
       ctx.globalAlpha = 1;
     };
 
+    if (inPhoneApp) return;
     let timer: number | null = null;
     const stopTimer = () => {
       if (timer !== null) {
@@ -120,7 +126,7 @@ export default function AdvancedSoundPage() {
       stopTimer();
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [playbackStatus]);
+  }, [playbackStatus, inPhoneApp]);
 
   const handleSaveCustomEq = () => {
     const trimmed = customName.trim();
@@ -153,7 +159,7 @@ export default function AdvancedSoundPage() {
         <div className={styles.titleGroup}>
           <h1 className={styles.heading}>Advanced Sound &amp; EQ</h1>
           <p className={styles.sub}>
-            Equaliser, bass shaping, spatial staging, and output controls.
+            3D, presets, equalizer and tone. Swiping over a slider never changes it.
           </p>
         </div>
 
@@ -173,10 +179,22 @@ export default function AdvancedSoundPage() {
           </button>
           <button
             type="button"
+            className={`${styles.actionBtn} ${locked ? styles.actionBtnPrimary : ''}`}
+            aria-pressed={locked}
+            onClick={() => {
+              localStorage.setItem(LOCK_KEY, locked ? '' : '1');
+              setLocked(!locked);
+            }}
+          >
+            {locked ? 'Sliders Locked' : 'Lock Sliders'}
+          </button>
+          <button
+            type="button"
             className={styles.actionBtn}
             onClick={() => {
               auralisEngine.setPreset('reference', false);
               updateDsp({
+                spatialMode: 'wide',
                 eqEnabled: false,
                 activeEqPreset: 'flat',
                 eqBands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
@@ -190,27 +208,35 @@ export default function AdvancedSoundPage() {
       </header>
 
       <div className={styles.grid}>
-        {/* Spectrum */}
-        <section className={`${styles.card} ${styles.cardWide}`} aria-label="Output spectrum">
-          <div className={styles.toggleRow}>
-            <div>
-              <h2 className={styles.cardTitle}>Output Spectrum</h2>
-              <p className={styles.cardHint}>Live frequency balance for the active track.</p>
-            </div>
-            <button
-              type="button"
-              className={`${styles.toggleBtn} ${dsp.adaptiveIntelligenceEnabled ? styles.toggleBtnOn : ''}`}
-              aria-pressed={dsp.adaptiveIntelligenceEnabled}
-              onClick={() => updateDsp({ adaptiveIntelligenceEnabled: !dsp.adaptiveIntelligenceEnabled })}
-            >
-              Adaptive {dsp.adaptiveIntelligenceEnabled ? 'On' : 'Off'}
-            </button>
+        {/* 3D first: it is the choice people come here for */}
+        <section className={`${styles.card} ${styles.cardWide}`} aria-label="3D sound">
+          <div>
+            <h2 className={styles.cardTitle}>3D Sound</h2>
+            <p className={styles.cardHint}>
+              Use headphones for 3D. Your choice stays for every song until you change it here.
+            </p>
           </div>
-
-          <canvas ref={canvasRef} width={720} height={120} className={styles.spectrumCanvas} />
+          <SpacePicker />
+          {dsp.spatialMode === 'wide' && (
+            <div className={styles.sliderRow}>
+              <div className={styles.sliderLabelRow}>
+                <label htmlFor="adv-width">Stereo width</label>
+                <span>{Math.round(dsp.stereoWidth * 100)}%</span>
+              </div>
+              <SafeRange
+                id="adv-width"
+                min={0.8}
+                max={1.5}
+                step={0.05}
+                value={dsp.stereoWidth}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, stereoWidth: v })}
+              />
+            </div>
+          )}
         </section>
 
-        {/* All 18 Master Presets */}
+        {/* Master presets */}
         <section className={`${styles.card} ${styles.cardWide}`} aria-label="Master presets">
           <h2 className={styles.cardTitle}>Master Presets ({MASTER_PROFILES.length})</h2>
           <div className={styles.presetRow}>
@@ -231,12 +257,14 @@ export default function AdvancedSoundPage() {
           </div>
         </section>
 
-        {/* 10-Band Parametric Equalizer */}
+        <div className={styles.cardWide} ref={mountPhoneSound} />
+
+        {/* Equalizer */}
         <section className={`${styles.card} ${styles.cardWide}`} aria-label="10-band equalizer">
           <div className={styles.toggleRow}>
             <div>
-              <h2 className={styles.cardTitle}>10-Band ISO Equalizer</h2>
-              <p className={styles.cardHint}>Range: -12 dB to +12 dB per band</p>
+              <h2 className={styles.cardTitle}>Equalizer</h2>
+              <p className={styles.cardHint}>Pick a curve, or press Draw curve and shape your own with a finger.</p>
             </div>
             <button
               type="button"
@@ -285,36 +313,7 @@ export default function AdvancedSoundPage() {
             ))}
           </div>
 
-          <div className={styles.eqBars}>
-            {EQ_BAND_LABELS.map((label, i) => {
-              const val = dsp.eqBands[i] ?? 0;
-              return (
-                <div key={label} className={styles.eqCol}>
-                  <span className={styles.eqVal}>{val > 0 ? `+${val}` : val}</span>
-                  <input
-                    type="range"
-                    aria-label={`${label} equalizer band`}
-                    className={styles.eqInput}
-                    min={-12}
-                    max={12}
-                    step={0.5}
-                    value={val}
-                    onChange={(e) => {
-                      const next = [...dsp.eqBands];
-                      next[i] = Number(e.target.value);
-                      updateDsp({
-                        soundEngineEnabled: true,
-                        eqEnabled: true,
-                        activeEqPreset: 'custom',
-                        eqBands: next,
-                      });
-                    }}
-                  />
-                  <span className={styles.eqFreq}>{label}</span>
-                </div>
-              );
-            })}
-          </div>
+          <EqCurve locked={locked} />
 
           <div className={styles.saveRow}>
             <input
@@ -340,15 +339,14 @@ export default function AdvancedSoundPage() {
                 <label htmlFor="adv-deep-bass">Deep Sub-Bass</label>
                 <span>{dsp.deepBass.toFixed(1)} dB</span>
               </div>
-              <input
+              <SafeRange
                 id="adv-deep-bass"
-                type="range"
-                className={styles.range}
                 min={-6}
                 max={10}
                 step={0.5}
                 value={dsp.deepBass}
-                onChange={(e) => updateDsp({ soundEngineEnabled: true, deepBass: Number(e.target.value) })}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, deepBass: v })}
               />
             </div>
 
@@ -357,15 +355,14 @@ export default function AdvancedSoundPage() {
                 <label htmlFor="adv-bass-punch">Mid-Bass Punch</label>
                 <span>{dsp.bassPunch.toFixed(1)} dB</span>
               </div>
-              <input
+              <SafeRange
                 id="adv-bass-punch"
-                type="range"
-                className={styles.range}
                 min={-4}
                 max={10}
                 step={0.5}
                 value={dsp.bassPunch}
-                onChange={(e) => updateDsp({ soundEngineEnabled: true, bassPunch: Number(e.target.value) })}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, bassPunch: v })}
               />
             </div>
 
@@ -374,15 +371,14 @@ export default function AdvancedSoundPage() {
                 <label htmlFor="adv-bass-texture">Harmonic Texture</label>
                 <span>{dsp.bassTexture.toFixed(1)} dB</span>
               </div>
-              <input
+              <SafeRange
                 id="adv-bass-texture"
-                type="range"
-                className={styles.range}
                 min={0}
                 max={8}
                 step={0.5}
                 value={dsp.bassTexture}
-                onChange={(e) => updateDsp({ soundEngineEnabled: true, bassTexture: Number(e.target.value) })}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, bassTexture: v })}
               />
             </div>
 
@@ -409,15 +405,14 @@ export default function AdvancedSoundPage() {
                 <label htmlFor="adv-vocal-clarity">Vocal Clarity (2–4 kHz)</label>
                 <span>{dsp.vocalClarity.toFixed(1)} dB</span>
               </div>
-              <input
+              <SafeRange
                 id="adv-vocal-clarity"
-                type="range"
-                className={styles.range}
                 min={-4}
                 max={8}
                 step={0.5}
                 value={dsp.vocalClarity}
-                onChange={(e) => updateDsp({ soundEngineEnabled: true, vocalClarity: Number(e.target.value) })}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, vocalClarity: v })}
               />
             </div>
 
@@ -426,15 +421,14 @@ export default function AdvancedSoundPage() {
                 <label htmlFor="adv-air">Air &amp; Sparkle (12 kHz)</label>
                 <span>{dsp.airSparkle.toFixed(1)} dB</span>
               </div>
-              <input
+              <SafeRange
                 id="adv-air"
-                type="range"
-                className={styles.range}
                 min={-4}
                 max={8}
                 step={0.5}
                 value={dsp.airSparkle}
-                onChange={(e) => updateDsp({ soundEngineEnabled: true, airSparkle: Number(e.target.value) })}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, airSparkle: v })}
               />
             </div>
 
@@ -443,15 +437,14 @@ export default function AdvancedSoundPage() {
                 <label htmlFor="adv-sibilance">De-Ess / Harshness Guard</label>
                 <span>{dsp.harshnessControl.toFixed(1)} dB</span>
               </div>
-              <input
+              <SafeRange
                 id="adv-sibilance"
-                type="range"
-                className={styles.range}
                 min={0}
                 max={6}
                 step={0.5}
                 value={dsp.harshnessControl}
-                onChange={(e) => updateDsp({ soundEngineEnabled: true, harshnessControl: Number(e.target.value) })}
+                disabled={locked}
+                onChange={(v) => updateDsp({ soundEngineEnabled: true, harshnessControl: v })}
               />
             </div>
 
@@ -469,13 +462,13 @@ export default function AdvancedSoundPage() {
           </div>
         </section>
 
-        {/* Output, Intensity & Spatial */}
-        <section className={`${styles.card} ${styles.cardWide}`} aria-label="Spatial and output">
-          <h2 className={styles.cardTitle}>Staging, Device Curve &amp; Intensity</h2>
+        {/* Output and strength */}
+        <section className={`${styles.card} ${styles.cardWide}`} aria-label="Output and strength">
+          <h2 className={styles.cardTitle}>Output &amp; Strength</h2>
           <div className={styles.grid}>
             <div className={styles.sliderRow}>
               <label htmlFor="adv-device" className={styles.cardHint}>
-                Output Transducer Profile
+                Headphone or speaker type
               </label>
               <select
                 id="adv-device"
@@ -492,32 +485,8 @@ export default function AdvancedSoundPage() {
             </div>
 
             <div className={styles.sliderRow}>
-              <label htmlFor="adv-spatial-mode" className={styles.cardHint}>
-                Spatial Imaging Mode
-              </label>
-              <select
-                id="adv-spatial-mode"
-                className={styles.select}
-                value={dsp.spatialMode}
-                onChange={(e) =>
-                  updateDsp({
-                    soundEngineEnabled: true,
-                    spatialEnabled: e.target.value !== 'stereo',
-                    spatialMode: e.target.value as SpatialMode,
-                  })
-                }
-              >
-                {Object.values(SPATIAL_MODES).map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className={styles.sliderRow}>
               <label htmlFor="adv-intensity" className={styles.cardHint}>
-                DSP Intensity
+                Effect strength
               </label>
               <select
                 id="adv-intensity"
@@ -534,19 +503,44 @@ export default function AdvancedSoundPage() {
             </div>
           </div>
 
-          <div className={styles.toggleRow}>
-            <span>Crossfeed / Headphone Blend ({Math.round(dsp.crossfeedAmount * 100)}%)</span>
-            <input
-              type="range"
-              aria-label="Crossfeed blend"
+          <div className={styles.sliderRow}>
+            <div className={styles.sliderLabelRow}>
+              <label htmlFor="adv-crossfeed">Crossfeed / Headphone Blend</label>
+              <span>{Math.round(dsp.crossfeedAmount * 100)}%</span>
+            </div>
+            <SafeRange
+              id="adv-crossfeed"
               min={0}
               max={0.6}
               step={0.05}
               value={dsp.crossfeedAmount}
-              onChange={(e) => updateDsp({ soundEngineEnabled: true, crossfeedAmount: Number(e.target.value) })}
-              style={{ width: 200, accentColor: 'var(--accent)' }}
+              disabled={locked}
+              onChange={(v) => updateDsp({ soundEngineEnabled: true, crossfeedAmount: v })}
             />
           </div>
+
+          <div className={styles.toggleRow}>
+            <span>Adapt to each song</span>
+            <button
+              type="button"
+              className={`${styles.toggleBtn} ${dsp.adaptiveIntelligenceEnabled ? styles.toggleBtnOn : ''}`}
+              aria-pressed={dsp.adaptiveIntelligenceEnabled}
+              aria-label="Adapt to each song"
+              onClick={() => updateDsp({ adaptiveIntelligenceEnabled: !dsp.adaptiveIntelligenceEnabled })}
+            >
+              {dsp.adaptiveIntelligenceEnabled ? 'On' : 'Off'}
+            </button>
+          </div>
+        </section>
+
+        {/* The phone app plays outside the browser engine, which would only show an empty graph here */}
+        {!inPhoneApp && (
+          <>
+        {/* Spectrum */}
+        <section className={`${styles.card} ${styles.cardWide}`} aria-label="Output spectrum">
+          <h2 className={styles.cardTitle}>Output Spectrum</h2>
+          <p className={styles.cardHint}>Live frequency balance for the active track.</p>
+          <canvas ref={canvasRef} width={720} height={120} className={styles.spectrumCanvas} />
         </section>
 
         {/* Collapsed Diagnostics */}
@@ -611,6 +605,8 @@ export default function AdvancedSoundPage() {
             </div>
           )}
         </details>
+          </>
+        )}
       </div>
     </div>
   );

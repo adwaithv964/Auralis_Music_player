@@ -19,29 +19,6 @@
   gap: 4px;
 }
 
-.backLink {
-  min-height: 44px;
-  padding: 0 12px 0 6px;
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: transparent;
-  border: 1px solid var(--border-subtle);
-  border-radius: 999px;
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.backLink:hover,
-.backLink:focus-visible {
-  color: var(--text-primary);
-  background: var(--bg-highlight);
-  outline: var(--focus-ring);
-}
-
 .heading {
   margin: 4px 0 0;
   font-family: var(--font-display);
@@ -65,6 +42,7 @@
 
 .actionBtn {
   min-height: 44px;
+  white-space: nowrap;
   padding: 0 16px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
@@ -78,7 +56,7 @@
 .actionBtnPrimary {
   background: var(--accent);
   border-color: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
 }
 
 .actionBtn:hover,
@@ -95,7 +73,7 @@
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
   gap: 16px;
 }
 
@@ -186,47 +164,8 @@
 .chipActive {
   background: var(--accent);
   border-color: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
   font-weight: 700;
-}
-
-.eqBars {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
-  gap: 8px;
-  align-items: end;
-}
-
-@media (max-width: 720px) {
-  .eqBars {
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 12px;
-  }
-}
-
-.eqCol {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-
-.eqVal {
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-}
-
-.eqInput {
-  width: 100%;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.eqFreq {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-primary);
 }
 
 .sliderList {
@@ -248,12 +187,6 @@
   font-weight: 500;
 }
 
-.range {
-  width: 100%;
-  height: 36px;
-  accent-color: var(--accent);
-}
-
 .select {
   width: 100%;
   min-height: 44px;
@@ -271,6 +204,7 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 44px;
+  font-size: 14px;
 }
 
 .toggleBtn {
@@ -289,7 +223,7 @@
 .toggleBtnOn {
   background: var(--accent);
   border-color: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
 }
 
 .saveRow {
@@ -300,6 +234,7 @@
 
 .textInput {
   flex: 1;
+  min-width: 0;
   min-height: 44px;
   padding: 0 12px;
   border-radius: var(--radius-md);
@@ -335,4 +270,28 @@
 .badgeFail {
   color: var(--danger);
   font-weight: 700;
+}
+
+
+@media (max-width: 600px) {
+  .page {
+    gap: 16px;
+  }
+
+  .card {
+    padding: 14px;
+  }
+
+  /* One tidy block of equal buttons instead of ragged rows */
+  .actions,
+  .presetRow {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+
+  .actionBtn,
+  .chip {
+    padding: 0 10px;
+  }
 }

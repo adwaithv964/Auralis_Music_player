@@ -79,6 +79,11 @@
   padding: var(--space-3) 0;
 }
 
+.center[data-queue] {
+  margin-top: 0;
+  justify-content: flex-start;
+}
+
 @media (max-width: 360px) {
   .sheet {
     padding-left: max(10px, env(safe-area-inset-left, 10px));

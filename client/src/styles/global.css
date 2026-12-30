@@ -65,3 +65,14 @@ img {
   white-space: nowrap;
   border: 0;
 }
+
+/* A phone shows where it is while scrolling; a permanent bar only takes width */
+@media (pointer: coarse) {
+  * {
+    scrollbar-width: none;
+  }
+
+  ::-webkit-scrollbar {
+    display: none;
+  }
+}

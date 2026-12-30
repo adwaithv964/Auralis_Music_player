@@ -10,8 +10,7 @@ const PasswordResetChallengeSchema = new mongoose.Schema(
     },
     userId: {
       type: mongoose.Schema.Types.ObjectId,
-      ref: 'UserAuth',
-      required: true,
+      ref: 'UserAuth', // absent for register_otp: the account does not exist yet
       index: true,
     },
     email: {
@@ -23,7 +22,7 @@ const PasswordResetChallengeSchema = new mongoose.Schema(
     },
     method: {
       type: String,
-      enum: ['email_otp', 'security_question', 'recovery_code'],
+      enum: ['email_otp', 'security_question', 'recovery_code', 'register_otp'],
       required: true,
     },
     codeHash: {

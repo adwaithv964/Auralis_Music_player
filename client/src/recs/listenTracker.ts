@@ -186,16 +186,19 @@ export async function appendListenEvent(event: ListenEvent): Promise<void> {
   }
 }
 
+/** Counts playing time with the screen off too; capped at the song length so a device sleep cannot inflate it. */
+function addPlayedTime(s: ActiveSession, now: number): void {
+  if (s.lastTickAt === null) return;
+  const durationMs = Math.max(1000, (s.track.duration || 180) * 1000);
+  s.listenedMs = Math.min(durationMs, s.listenedMs + Math.max(0, now - s.lastTickAt));
+}
+
 function flushActiveSession(): void {
   const s = activeSession;
   if (!s) return;
   activeSession = null;
 
-  // Add any remaining playing delta up to 1500ms
-  if (s.lastTickAt !== null && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-    const delta = Math.max(0, Math.min(1500, Date.now() - s.lastTickAt));
-    s.listenedMs += delta;
-  }
+  addPlayedTime(s, Date.now());
 
   if (useSettingsStore.getState().historyPaused) return;
   if (s.listenedMs < 1500) return; // Ignore accidental instant switches < 1.5s unless playing began
@@ -224,20 +227,10 @@ function flushActiveSession(): void {
 
 function stepSessionAccumulation(): void {
   if (!activeSession) return;
-  const player = usePlayerStore.getState();
-  const visible = typeof document === 'undefined' || document.visibilityState === 'visible';
   const now = Date.now();
-
-  if (player.status === 'playing' && visible && !useSettingsStore.getState().historyPaused) {
-    if (activeSession.lastTickAt !== null) {
-      // Bound step to <= 1500ms so tab sleep / system suspend never inflates listenedMs
-      const dt = Math.max(0, Math.min(1500, now - activeSession.lastTickAt));
-      activeSession.listenedMs += dt;
-    }
-    activeSession.lastTickAt = now;
-  } else {
-    activeSession.lastTickAt = null;
-  }
+  addPlayedTime(activeSession, now);
+  const counting = usePlayerStore.getState().status === 'playing' && !useSettingsStore.getState().historyPaused;
+  activeSession.lastTickAt = counting ? now : null;
 }
 
 export function initListenTracker(): void {

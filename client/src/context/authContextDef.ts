@@ -8,7 +8,9 @@ export interface AuthUser {
   profileImage?: string;
 }
 
-export interface RegisterRecoveryInput {
+export interface RegisterExtras {
+  emailCode: string;
+  emailChallengeId: string;
   securityQuestion?: string;
   securityAnswer?: string;
 }
@@ -25,7 +27,7 @@ export interface AuthContextValue {
     username: string,
     email: string,
     password: string,
-    recovery?: RegisterRecoveryInput,
+    extras: RegisterExtras,
   ) => Promise<AuthUser>;
   logout: () => Promise<void>;
   refreshToken: () => Promise<string>;

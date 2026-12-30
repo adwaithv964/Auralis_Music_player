@@ -177,6 +177,9 @@ async function fetchLaunchData(language = 'malayalam') {
 }
 
 async function fetchTrendingSongs(language = 'malayalam') {
+  // JioSaavn's own trending feed has not changed since April 2025, so the live chart comes first
+  const chart = await fetchChartSongs(language).catch(() => []);
+  if (chart.length) return chart;
   const fetchedAt = Date.now();
   const url = `https://www.jiosaavn.com/api.php?__call=content.getTrending&api_version=4&_format=json&_marker=0&ctx=web6dot0&entity_type=song&entity_language=${encodeURIComponent(language)}`;
   const raw = await fetchSaavnQueued(url, { language });

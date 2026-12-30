@@ -53,4 +53,37 @@ describe('AuthContext error handling on non-JSON backend outage', () => {
       /unavailable.*503/i,
     );
   });
+
+  it('waits for the server instead of showing sign-in when a saved session cannot be checked yet', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem('auralis:hasSession', '1');
+    let refreshes = 0;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      if (!String(input).includes('/api/auth/refresh')) return new Response('{}', { status: 200 });
+      refreshes += 1;
+      if (refreshes === 1) throw new TypeError('network');
+      if (refreshes === 2) return new Response('busy', { status: 503 });
+      return new Response(JSON.stringify({ accessToken: 't', user: { id: 'u1', username: 'a', email: 'a@b.c' } }), { status: 200 });
+    });
+    const seen: string[] = [];
+    function Probe() {
+      const { currentUser, authLoading } = useAuth();
+      seen.push(currentUser ? 'in' : authLoading ? 'waiting' : 'sign-in page');
+      return null;
+    }
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => {
+      root?.render(<AuthProvider><Probe /></AuthProvider>);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(7000);
+    });
+    vi.useRealTimers();
+    expect(seen.at(-1)).toBe('in');
+    expect(seen).not.toContain('sign-in page');
+    expect(localStorage.getItem('auralis:hasSession')).toBe('1');
+    localStorage.clear();
+  });
 });

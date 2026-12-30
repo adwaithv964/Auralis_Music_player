@@ -12,7 +12,7 @@
  *  passwordHash    — bcrypt hash, NEVER returned in API responses
  *  role            — 'user' | 'admin'
  *  profileImage    — URL string (Cloudflare R2 / any CDN)
- *  refreshTokens   — array of hashed refresh tokens (max 5, FIFO)
+ *  refreshTokens   — active session ids (max 5, FIFO); older entries are bcrypt hashes
  */
 const mongoose = require('mongoose');
 
@@ -25,6 +25,11 @@ const UserAuthSchema = new mongoose.Schema(
       lowercase: true,
       trim:     true,
       match:    [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Invalid email address'],
+    },
+    // null for accounts created before email verification existed
+    emailVerifiedAt: {
+      type:    Date,
+      default: null,
     },
     username: {
       type:      String,
@@ -49,7 +54,7 @@ const UserAuthSchema = new mongoose.Schema(
       type:    String,
       default: '',
     },
-    // Hashed refresh tokens stored here for server-side revocation.
+    // Session ids (the refresh token's jti) stored here for server-side revocation.
     // Max 5 kept — oldest rotated out (prevents unbounded growth).
     refreshTokens: {
       type:    [String],

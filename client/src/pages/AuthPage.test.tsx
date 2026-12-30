@@ -189,4 +189,54 @@ describe('AuthPage Forgot Password flow', () => {
       expect.objectContaining({ method: 'POST' }),
     );
   });
+
+  it('creates an account only after the emailed code is entered', async () => {
+    const calls: { url: string; body: Record<string, string> }[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (init?.body) calls.push({ url, body: JSON.parse(String(init.body)) as Record<string, string> });
+      const json = url.endsWith('/email-code') ? { ok: true, challengeId: 'ch1' } : { error: 'Invalid verification code.' };
+      return new Response(JSON.stringify(json), {
+        status: url.endsWith('/email-code') ? 200 : 401,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    const el = host;
+    root = createRoot(el);
+    await act(async () => {
+      root?.render(
+        <AuthProvider>
+          <AuthPage />
+        </AuthProvider>,
+      );
+    });
+    const submit = () =>
+      act(async () => {
+        el.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+    const fill = (id: string, value: string) =>
+      act(async () => setInputValue(el.querySelector(`#${id}`) as HTMLInputElement, value));
+
+    await act(async () => (el.querySelectorAll('[role="tab"]')[1] as HTMLButtonElement).click());
+    await fill('auth-username', 'listener');
+    await fill('auth-email', 'me@example.com');
+    await fill('auth-password', 'GoodPassword1');
+    await fill('reg-security-answer', 'Kochi');
+    await submit();
+    expect(calls).toEqual([{ url: '/api/auth/register/email-code', body: { email: 'me@example.com' } }]);
+
+    await fill('reg-email-code', '123456');
+    await submit();
+    expect(calls[1]).toMatchObject({
+      url: '/api/auth/register',
+      body: { emailCode: '123456', emailChallengeId: 'ch1', securityAnswer: 'Kochi' },
+    });
+    expect(el.querySelector('[role="alert"]')?.textContent).toContain('Invalid verification code');
+
+    // A different address needs its own code
+    await fill('auth-email', 'other@example.com');
+    expect(el.querySelector('#reg-email-code')).toBeNull();
+  });
 });

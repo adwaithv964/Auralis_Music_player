@@ -1,9 +1,9 @@
+// Only trust the header each host sets itself; a client can forge the others.
 function getClientIp(req) {
-  const fwd = req.headers['x-forwarded-for'];
-  if (typeof fwd === 'string' && fwd.trim()) {
-    return fwd.split(',')[0].trim();
-  }
-  return req.ip || req.socket?.remoteAddress || 'unknown';
+  const fromHost = process.env.VERCEL
+    ? req.headers['x-forwarded-for']?.split(',')[0].trim()
+    : process.env.RENDER && req.headers['cf-connecting-ip'];
+  return fromHost || req.ip || 'unknown';
 }
 
 function createAuthResetController({
@@ -34,6 +34,18 @@ function createAuthResetController({
         return handleSuccess(res, passwordResetService.getCapabilities());
       } catch (err) {
         return handleError(err, res, 'getCapabilities');
+      }
+    },
+
+    async sendRegistrationCode(req, res) {
+      try {
+        const result = await passwordResetService.sendRegistrationCode({
+          email: req.body?.email,
+          clientIp: getClientIp(req),
+        });
+        return handleSuccess(res, result);
+      } catch (err) {
+        return handleError(err, res, 'sendRegistrationCode');
       }
     },
 
@@ -135,4 +147,5 @@ function createAuthResetController({
 
 module.exports = {
   createAuthResetController,
+  getClientIp,
 };

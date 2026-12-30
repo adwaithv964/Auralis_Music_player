@@ -480,7 +480,10 @@ export function HomePage() {
         )
       ) : (
         <>
-          <PickedForYouSection language={activeLanguages} />
+          <PickedForYouSection
+            language={activeLanguages}
+            trending={activeShelves.find((s) => s.name === 'trending')?.tracks}
+          />
           {activeShelves.map((shelf) => (
             <ShelfSection
               key={`${shelvesData?.language || langKey}:${shelf.name}`}

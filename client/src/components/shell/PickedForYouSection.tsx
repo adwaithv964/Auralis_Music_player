@@ -56,9 +56,11 @@ class PickedForYouErrorBoundary extends Component<ErrorBoundaryProps, ErrorBound
 
 interface PickedForYouSectionProps {
   language: string | string[];
+  /** Tracks of the Trending shelf below; a new account's picks are the same list, so it is shown once */
+  trending?: { id: string }[];
 }
 
-function PickedForYouInner({ language }: PickedForYouSectionProps) {
+function PickedForYouInner({ language, trending }: PickedForYouSectionProps) {
   const langsList = normalizeMusicLanguages(language);
   const normLang = formatMusicLanguagesParam(langsList);
   const pickedResult = useUiStore((s) => s.pickedResult);
@@ -163,6 +165,8 @@ function PickedForYouInner({ language }: PickedForYouSectionProps) {
       </section>
     );
   }
+
+  if (trending && tracks.every((t) => trending.some((s) => s.id === t.id))) return null;
 
   return (
     <section
@@ -274,12 +278,12 @@ function PickedForYouInner({ language }: PickedForYouSectionProps) {
   );
 }
 
-export function PickedForYouSection({ language }: PickedForYouSectionProps) {
+export function PickedForYouSection({ language, trending }: PickedForYouSectionProps) {
   const loadPickedForYou = useUiStore((s) => s.loadPickedForYou);
   const normLang = formatMusicLanguagesParam(normalizeMusicLanguages(language));
   return (
     <PickedForYouErrorBoundary onRetry={() => void loadPickedForYou(normLang, { force: true })}>
-      <PickedForYouInner language={normLang} />
+      <PickedForYouInner language={normLang} trending={trending} />
     </PickedForYouErrorBoundary>
   );
 }

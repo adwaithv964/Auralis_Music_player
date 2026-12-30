@@ -98,7 +98,7 @@ async function getLanguageBaseCatalog(langOrLangs) {
       { allowStale: true },
     ),
     discoveryCache.getOrFetch(
-      `disc:trending:${normLang}`,
+      `disc:trending:v2:${normLang}`,
       TRENDING_TTL_MS,
       async () => {
         const [songs, stats72h] = await Promise.all([

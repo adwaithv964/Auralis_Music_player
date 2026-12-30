@@ -1,7 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { MUSIC_LANGUAGES, normalizeMusicLanguages } from '../config/musicLanguages';
 import { useAuth } from '../context/useAuth';
-import { MASTER_PROFILES } from '../engine/presets';
+import { mountPhoneSound } from '../engine/AudioEngine';
+import { SpacePicker } from '../components/sound/SpacePicker';
+import { SafeRange } from '../components/ui/SafeRange';
 import { api } from '../services/api';
 import {
   useQueueStore,
@@ -197,7 +199,6 @@ export function SettingsPage() {
   const gapless = useSettingsStore((s) => s.gapless);
   const includeAltVersionsInQueue = useSettingsStore((s) => s.includeAltVersionsInQueue);
   const rememberAlbumPreset = useSettingsStore((s) => s.rememberAlbumPreset);
-  const defaultPresetId = useSettingsStore((s) => s.defaultPresetId);
   const sleepTimer = useSettingsStore((s) => s.sleepTimer);
   const appVersion = useSettingsStore((s) => s.appVersion);
   const updateSettings = useSettingsStore((s) => s.updateSettings);
@@ -237,7 +238,15 @@ export function SettingsPage() {
       </header>
 
       <div className={styles.settingsGrid}>
+        <section className={styles.settingsCard} aria-label="3D sound">
+          <h2 className={styles.settingsCardTitle}>3D Sound</h2>
+          <SpacePicker />
+        </section>
+
+        <div ref={mountPhoneSound} />
+
         {/* Appearance */}
+
         <section className={styles.settingsCard} aria-label="Appearance settings">
           <h2 className={styles.settingsCardTitle}>Appearance</h2>
 
@@ -409,16 +418,16 @@ export function SettingsPage() {
 
           <div className={styles.settingRow}>
             <label htmlFor="settings-crossfade">Crossfade ({crossfadeSec} s)</label>
-            <input
-              id="settings-crossfade"
-              type="range"
-              min={0}
-              max={12}
-              step={1}
-              value={crossfadeSec}
-              onChange={(e) => updateSettings({ crossfadeSec: Number(e.target.value) })}
-              style={{ width: 150, accentColor: 'var(--accent)' }}
-            />
+            <div style={{ width: 150 }}>
+              <SafeRange
+                id="settings-crossfade"
+                min={0}
+                max={12}
+                step={1}
+                value={crossfadeSec}
+                onChange={(v) => updateSettings({ crossfadeSec: v })}
+              />
+            </div>
           </div>
 
           <div className={styles.settingRow}>
@@ -455,7 +464,12 @@ export function SettingsPage() {
           </div>
 
           <div className={styles.settingRow}>
-            <span>Remember preset per album</span>
+            <div className={styles.settingLabel}>
+              <span>Remember preset per album</span>
+              <span className={styles.settingSub}>
+                Off: your sound stays the same for every song until you change it
+              </span>
+            </div>
             <button
               type="button"
               className={`${styles.chip} ${rememberAlbumPreset ? styles.chipActive : ''}`}
@@ -464,22 +478,6 @@ export function SettingsPage() {
             >
               {rememberAlbumPreset ? 'On' : 'Off'}
             </button>
-          </div>
-
-          <div className={styles.settingRow}>
-            <label htmlFor="settings-default-preset">Default fallback preset</label>
-            <select
-              id="settings-default-preset"
-              className={styles.sortSelect}
-              value={defaultPresetId}
-              onChange={(e) => updateSettings({ defaultPresetId: e.target.value })}
-            >
-              {MASTER_PROFILES.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
           </div>
 
           <div>

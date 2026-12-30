@@ -16,7 +16,7 @@ Phase 7 of 9 on branch `rebuild`. Implements server-side official music video se
 - **Daily Unit Accounting**: Tracks UTC daily consumption (`search.list` = `100` units, `videos.list` = `1` unit). Once `usedUnits >= 8000` (`DAILY_QUOTA_LIMIT`), YouTube Data API calls are blocked cleanly and lookups fall back strictly to saved `video_map` records (`quotaExhausted: true` on misses).
 - **Strict On-Demand Lookup**: Opening a track never triggers YouTube API calls; the client calls `/api/youtube/video-match` (`cacheOnly=1`, 0 quota units) to hide already-known `no_match` tabs and issues an on-demand lookup **only when the user opens the Music Video tab**.
 - **TTLs**: Matched videos cache for **30 days**; `no_match` results cache for **7 days** so unmatched tracks never burn repeat quota. Repeated lookups on matched or unmatched songs consume `0` extra quota units.
-- **Per-Track Offset & Owner Override**: [MusicVideoTab.tsx](file:///c:/Projects/Music_Player/client/src/components/shell/MusicVideoTab.tsx) exposes +/-`0.1 s` `"Adjust sync"` nudges saved via `PATCH /api/video-map/:trackId/offset`, and authenticated owners can pin or disable a match via `PUT /api/video-map/:trackId/override`.
+- **Per-Track Offset & Owner Override**: [MusicVideoTab.tsx](file:///c:/Projects/Music_Player/client/src/components/shell/MusicVideoTab.tsx) exposes +/-`0.1 s` `"Adjust sync"` nudges saved on the listener's device, and `admin` accounts can pin or disable a match via `PUT /api/video-map/:trackId/override`.
 
 ---
 

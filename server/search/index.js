@@ -17,6 +17,7 @@ const {
   filterByLanguage,
   rankSong,
   rankEntity,
+  orderArtists,
   pickTopResult,
   suggestSpellings,
 } = require('./rank');
@@ -153,6 +154,8 @@ function mapSaavnArtist(item) {
     artworkUrl: upgradeImage(item.image || ''),
     followerCount: Number(item.ctr || item.follower_count || 0) || 0,
     language: String(item.language || item.dominantLanguage || '').trim().toLowerCase(),
+    // JioSaavn: 1 = a real artist page, 0 = a credit line such as "Pritam & Arijit Singh"
+    ...(Number(item.entity) === 0 && { creditOnly: true }),
   };
 }
 
@@ -375,9 +378,9 @@ async function searchAll({ q = '', lang = 'all', types = 'songs,artists,albums,p
       jobs.artists = guard(
         fetchJioSaavnJson(
           `https://www.jiosaavn.com/api.php?__call=search.getArtistResults&q=${artistQ}&n=10&p=${safePage}&_format=json&_marker=0&api_version=4`,
-          1200,
+          2000,
         ),
-        1200,
+        2000,
       );
     }
     if (requestedTypes.has('playlists')) {
@@ -513,11 +516,11 @@ async function searchAll({ q = '', lang = 'all', types = 'songs,artists,albums,p
       return copy;
     });
 
-    const finalArtists = artistsFiltered.kept
-      .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang, 6) : { ...a, _score: a.followerCount || 1, _matchTier: 'browse' }))
-      .filter((a) => a._score > 0)
-      .sort((a, b) => b._score - a._score)
-      .slice(0, 24);
+    const finalArtists = orderArtists(
+      artistsFiltered.kept
+        .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang, 6) : { ...a, _score: a.followerCount || 1, _matchTier: 'browse' }))
+        .filter((a) => a._score > 0),
+    ).slice(0, 24);
 
     const finalAlbums = albumsFiltered.kept
       .map((a) => (queryForRank ? rankEntity(a, queryForRank, normLang) : { ...a, _score: a.songCount || 1, _matchTier: 'browse' }))
@@ -545,6 +548,7 @@ async function searchAll({ q = '', lang = 'all', types = 'songs,artists,albums,p
         const copy = { ...item };
         delete copy._score;
         delete copy._matchTier;
+        delete copy.creditOnly;
         return copy;
       });
 

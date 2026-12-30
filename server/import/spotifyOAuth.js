@@ -18,12 +18,14 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 const pendingStates = new Map(); // state -> { userId, codeVerifier, redirectUri, expiresAt }
 const encryptedUserTokens = new Map(); // userKey -> { iv, tag, data, expiresAt }
 
+const unsetKey = crypto.randomBytes(32).toString('hex');
+
 function getEncryptionKey() {
   const secret =
     process.env.SPOTIFY_TOKEN_ENCRYPTION_KEY ||
     process.env.JWT_ACCESS_SECRET ||
     process.env.SESSION_SECRET ||
-    'auralis-dev-ephemeral-key';
+    unsetKey;
   return crypto.createHash('sha256').update(String(secret)).digest();
 }
 

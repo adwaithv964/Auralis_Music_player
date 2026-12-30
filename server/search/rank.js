@@ -299,6 +299,13 @@ function isStrongTopCandidate(item) {
   return (item._score ?? 0) >= 55;
 }
 
+/** Real artist pages first: a credit line or an unused page with the exact words typed must not hide the known artist. */
+function orderArtists(ranked) {
+  const real = ranked.filter((a) => !a.creditOnly);
+  const known = (a) => (a.followerCount > 0 && isStrongTopCandidate(a) ? 1 : 0);
+  return (real.length ? real : ranked).sort((a, b) => known(b) - known(a) || b._score - a._score);
+}
+
 function pickTopResult({ songs, artists, albums }) {
   const bestArtist = artists[0];
   const bestSong = songs[0];
@@ -410,6 +417,7 @@ module.exports = {
   scoreTextMatch,
   rankSong,
   rankEntity,
+  orderArtists,
   pickTopResult,
   suggestSpellings,
 };

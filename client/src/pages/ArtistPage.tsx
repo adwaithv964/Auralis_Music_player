@@ -35,6 +35,7 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
   const cachedArtist = getCachedArtistFromStorage(cleanParam);
   const paramKey = cleanParam.toLowerCase();
 
+  const [attempt, setAttempt] = useState(0);
   const [fetchState, setFetchState] = useState<{
     key: string;
     resolvedName: string;
@@ -129,7 +130,7 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
       }
     });
     return () => ctrl.abort();
-  }, [cleanParam, paramKey, language, cachedArtist?.name, cachedArtist?.artworkUrl]);
+  }, [cleanParam, paramKey, language, attempt, cachedArtist?.name, cachedArtist?.artworkUrl]);
 
   const tracks = useMemo(() => {
     const seen = new Set<string>();
@@ -217,7 +218,19 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
           ))}
         </div>
       ) : tracks.length === 0 ? (
-        <div className={styles.emptyState}>No tracks found for {displayArtist}.</div>
+        <div className={styles.emptyState}>
+          <p style={{ margin: '0 0 12px' }}>No tracks found for {displayArtist}.</p>
+          <button
+            type="button"
+            className={styles.secondaryBtn}
+            onClick={() => {
+              setFetchState((s) => ({ ...s, key: '' }));
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
       ) : (
         <section className={styles.shelf} aria-label="Popular tracks">
           <h2 className={styles.shelfTitle}>Popular</h2>
@@ -229,7 +242,6 @@ export function ArtistPage({ artistName }: ArtistPageProps) {
             onPlay={(t) => void playTrackList(tracks, t)}
             onToggleLike={(t) => void toggleFavorite(t)}
             onOpenMenu={(t, x, y) => openContextMenu({ track: t, x, y })}
-            maxHeight={460}
           />
         </section>
       )}

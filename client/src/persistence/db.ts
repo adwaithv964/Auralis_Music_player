@@ -53,7 +53,7 @@ function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
 
   dbPromise = new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    let req = indexedDB.open(DB_NAME, DB_VERSION);
 
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -79,10 +79,18 @@ function openDb(): Promise<IDBDatabase> {
       }
     };
 
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => {
+    const fail = () => {
       dbPromise = null;
       reject(req.error ?? new Error('Failed to open IndexedDB'));
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = (event) => {
+      if (req.error?.name !== 'VersionError') return fail();
+      // An earlier release (local library builds) left a newer version with the same stores: use it as it is
+      event.preventDefault();
+      req = indexedDB.open(DB_NAME);
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = fail;
     };
   });
 

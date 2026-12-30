@@ -1,0 +1,21 @@
+.wrap {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  /* Vertical swipes stay with the page; sideways drags reach the slider */
+  touch-action: pan-y;
+}
+
+.wrap[data-disabled] {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.wrap input {
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+  pointer-events: none;
+}

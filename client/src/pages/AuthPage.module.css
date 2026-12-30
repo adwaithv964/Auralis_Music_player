@@ -3,6 +3,7 @@
   background: var(--bg-base);
   color: var(--text-primary);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   place-items: center;
   padding: 24px;
 }
@@ -29,7 +30,7 @@
   height: 40px;
   border-radius: 10px;
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
   display: grid;
   place-items: center;
   font-family: var(--font-display);
@@ -73,7 +74,7 @@
 
 .tabBtnActive {
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
 }
 
 .form {
@@ -124,7 +125,7 @@
   border-radius: 999px;
   border: none;
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
   font-size: 15px;
   font-weight: 700;
   cursor: pointer;
@@ -194,7 +195,7 @@
 .methodChipActive {
   background: var(--accent);
   border-color: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
 }
 
 .methodChip:focus-visible {

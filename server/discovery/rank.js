@@ -221,10 +221,18 @@ function rankPickedForYou({
   });
 }
 
-function rankTrending(tracks, stats72hMap = new Map(), { limit = 24 } = {}) {
-  const scored = tracks.map((t, idx) => {
+/** Songs of the last year, ranked by chart place and plays per day; evergreen hits only fill a short list. */
+function rankTrending(tracks, stats72hMap = new Map(), { limit = 24, nowMs = Date.now() } = {}) {
+  const ageDays = (t) => {
+    const ts = Date.parse(t.releaseDate || '');
+    return Number.isFinite(ts) ? Math.max(0, (nowMs - ts) / DAY_MS) : Infinity;
+  };
+  const recent = tracks.filter((t) => ageDays(t) <= 365);
+  const pool = recent.length >= 12 ? recent : tracks;
+  const scored = pool.map((t, idx) => {
+    const age = ageDays(t);
     const providerScore = Math.max(0, 50 - idx * 1.5);
-    const popScore = Math.log10((Number(t.playCount) || 0) + 1) * 4;
+    const popScore = Math.log10((Number(t.playCount) || 0) / (age + 7) + 1) * 10 + (age <= 90 ? 10 : 0) - (age > 365 ? 80 : 0);
     const stat = stats72hMap.get(t.id);
     // Completed plays after 30 s count; skips under 10 s do not
     const auralis72h = stat ? (stat.plays30s || 0) * 3 + (stat.completes || 0) * 4 : 0;

@@ -35,6 +35,8 @@ export function AuthPage() {
   const [regQuestionChoice, setRegQuestionChoice] = useState<string>(DEFAULT_QUESTIONS[0]);
   const [regCustomQuestion, setRegCustomQuestion] = useState('');
   const [regAnswer, setRegAnswer] = useState('');
+  const [regChallengeId, setRegChallengeId] = useState('');
+  const [regCode, setRegCode] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -116,6 +118,30 @@ export function AuthPage() {
     setNotice(null);
   };
 
+  const sendRegistrationCode = async () => {
+    const res = await fetch('/api/auth/register/email-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email.trim() }),
+    });
+    const data = await readJsonSafe<{ challengeId: string }>(res, 'Could not send the verification code');
+    setRegChallengeId(data.challengeId);
+    setRegCode('');
+    setNotice(`We sent a 6-digit code to ${email.trim()}. Check your spam folder too.`);
+  };
+
+  const handleResendCode = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      await sendRegistrationCode();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const handleAuthSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -136,14 +162,16 @@ export function AuthPage() {
           throw new Error('Security answer must be at least 3 characters (or choose Skip for now)');
         }
 
-        await register(
-          username.trim(),
-          email.trim(),
-          password,
-          selectedQuestion
-            ? { securityQuestion: selectedQuestion, securityAnswer: regAnswer }
-            : undefined,
-        );
+        if (!regChallengeId) {
+          await sendRegistrationCode();
+          return;
+        }
+
+        await register(username.trim(), email.trim(), password, {
+          emailCode: regCode.trim(),
+          emailChallengeId: regChallengeId,
+          ...(selectedQuestion ? { securityQuestion: selectedQuestion, securityAnswer: regAnswer } : {}),
+        });
       }
     } catch (err) {
       setError((err as Error).message || 'Authentication failed');
@@ -392,7 +420,10 @@ export function AuthPage() {
                   required
                   className={styles.input}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    setRegChallengeId('');
+                  }}
                   autoComplete="email"
                 />
               </div>
@@ -474,6 +505,34 @@ export function AuthPage() {
                 </>
               )}
 
+              {mode === 'register' && regChallengeId && (
+                <div className={styles.field}>
+                  <label htmlFor="reg-email-code" className={styles.label}>
+                    6-digit code from your email
+                  </label>
+                  <input
+                    id="reg-email-code"
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    className={styles.input}
+                    value={regCode}
+                    onChange={(e) => setRegCode(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={styles.linkBtn}
+                    disabled={submitting}
+                    onClick={() => void handleResendCode()}
+                  >
+                    Send a new code
+                  </button>
+                </div>
+              )}
+
               {mode === 'login' && (
                 <div className={styles.rowBetween}>
                   <button
@@ -500,7 +559,13 @@ export function AuthPage() {
               )}
 
               <button type="submit" className={styles.submitBtn} disabled={submitting}>
-                {submitting ? 'Please wait...' : mode === 'login' ? 'Sign in' : 'Create account'}
+                {submitting
+                  ? 'Please wait...'
+                  : mode === 'login'
+                    ? 'Sign in'
+                    : regChallengeId
+                      ? 'Verify and create account'
+                      : 'Send verification code'}
               </button>
             </form>
           </>

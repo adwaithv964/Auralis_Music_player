@@ -9,12 +9,28 @@ import {
   type DeckId,
 } from '../stores/playerStore';
 import { useQueueStore } from '../stores/queueStore';
-import { useSettingsStore } from '../stores/settingsStore';
+import { useSettingsStore, type DspPreferences } from '../stores/settingsStore';
 import { artLarge, artThumb } from '../utils/artwork';
 import { AudioGraph } from './AudioGraph';
-import { getPresetById } from './presets';
+import { getDeviceProfileById, getPresetById, presetDsp, presetTone, type DeviceProfileDefinition } from './presets';
 import { StreamRecoveryController, type StreamFailureReason } from './StreamRecoveryController';
 import { TrackIntelligenceClient } from './TrackIntelligenceClient';
+
+declare global {
+  interface Window {
+    /** Android shell (Auralis_Mobile bridge): native player advances by itself while the WebView is suspended. */
+    __auralisNative?: {
+      queueNext: (
+        el: HTMLAudioElement,
+        meta: { title: string; artist: string; album: string; artwork: MediaImage[] },
+      ) => void;
+      clearNext: () => void;
+      setDsp: (dsp: DspPreferences & { deviceOffsets: DeviceProfileDefinition['offsets'] }) => void;
+      /** Draws the phone-only sound settings into an empty element. */
+      mountSettings?: (slot: HTMLElement) => void;
+    };
+  }
+}
 
 const QUALITY_LADDER: readonly StreamQuality[] = ['320', '160', '96', '48'];
 const PRELOAD_BUFFER_THRESHOLD_SEC = 10;
@@ -23,6 +39,14 @@ const GAPLESS_CROSSFADE_SEC = 0.15;
 const CTX_RESUME_MAX_TRIES = 3;
 const CTX_RESUME_INTERVAL_MS = 200;
 const MEDIA_POSITION_THROTTLE_MS = 1000;
+
+const sendDspToShell = (dsp: DspPreferences): void =>
+  window.__auralisNative?.setDsp({ ...dsp, deviceOffsets: getDeviceProfileById(dsp.deviceProfile).offsets });
+
+/** Ref callback: the Android shell draws its phone-only sound settings here; in a browser the element stays empty. */
+export const mountPhoneSound = (slot: HTMLElement | null): void => {
+  if (slot) window.__auralisNative?.mountSettings?.(slot);
+};
 
 function isDocumentHidden(): boolean {
   return typeof document !== 'undefined' && document.visibilityState === 'hidden';
@@ -49,6 +73,7 @@ export function buildMediaSessionArtwork(artworkUrl?: string | null): MediaImage
 export interface NetworkInformationLike {
   saveData?: boolean;
   effectiveType?: string;
+  downlink?: number;
   addEventListener?: (type: string, listener: () => void) => void;
   removeEventListener?: (type: string, listener: () => void) => void;
 }
@@ -63,11 +88,21 @@ export function pickInitialQualityFromConnection(
     case '2g':
       return '48';
     case '3g':
-      return '96';
+      // Chrome reports '3g' for high latency alone, so trust the measured Mbps when it is there
+      return (conn.downlink ?? 0) >= 1 ? '320' : '96';
     default:
       return '320';
   }
 }
+
+/** Nobody may be looking. The phone app always counts: some phones keep reporting the page as visible after locking. */
+const unattended = () => isDocumentHidden() || Boolean(window.__auralisNative);
+
+/** Unattended playback never gives up on a network guess: it tries the stream and recovers when it can. */
+const knownOffline = () => connectivity.isOffline() && !unattended();
+
+const connectionQuality = () =>
+  pickInitialQualityFromConnection((navigator as Navigator & { connection?: NetworkInformationLike }).connection);
 
 export function stepDownQuality(current: StreamQuality): StreamQuality {
   const idx = QUALITY_LADDER.indexOf(current);
@@ -139,6 +174,7 @@ export class AuralisAudioEngine {
   private isProgrammaticPause = false;
   private isChangingSrc = false;
   private immediateRecoveryInFlight = false;
+  private requestedStartSec = 0;
   private expiredUrlReResolvedTrackId: string | null = null;
   private lastClockPushMs = 0;
   private lastMediaPosPushMs = 0;
@@ -201,6 +237,10 @@ export class AuralisAudioEngine {
         if (token !== this.recovery.getToken()) return;
         const track = usePlayerStore.getState().currentTrack;
         if (!track || track.id !== trackId) return;
+        if (unattended() && this.userIntent === 'playing') {
+          this.handleStreamFailure('error', false);
+          return;
+        }
         this.userIntent = 'paused';
         this.pauseSlotProgrammatically(this.activeDeck.el);
         this.setMediaPlaybackState('paused');
@@ -391,6 +431,7 @@ export class AuralisAudioEngine {
 
       this.graph.setDeckMix(this.activeDeckId === 'A' ? 1 : 0, this.activeDeckId === 'B' ? 1 : 0, 0.01);
       this.graph.applyDspParameters(useSettingsStore.getState().dsp, this.intelligence.offsets);
+      sendDspToShell(useSettingsStore.getState().dsp);
 
       if (!this.settingsUnsub) {
         let prevDsp = useSettingsStore.getState().dsp;
@@ -401,6 +442,7 @@ export class AuralisAudioEngine {
         this.settingsUnsub = useSettingsStore.subscribe((state) => {
           if (state.dsp !== prevDsp) {
             prevDsp = state.dsp;
+            sendDspToShell(state.dsp);
             if (!this.dspBypassedForStability) {
               this.graph?.applyDspParameters(state.dsp, this.intelligence.offsets);
             }
@@ -510,7 +552,11 @@ export class AuralisAudioEngine {
     });
 
     this.persistTimer = setInterval(() => {
-      if (isDocumentHidden()) return;
+      if (isDocumentHidden()) {
+        // connectivity stops polling while hidden; without this a brief network switch stays "offline" until reopen
+        if (this.userIntent === 'playing' && connectivity.isOffline()) void connectivity.probeNow('poll');
+        return;
+      }
       if (usePlayerStore.getState().status === 'playing') {
         void usePlayerStore.getState().persistNow();
       }
@@ -689,14 +735,19 @@ export class AuralisAudioEngine {
         }
       }
 
+      if (!this.isCrossfading && this.standbyDeck.preloaded && this.peekNextTrack()?.id !== this.standbyDeck.trackId) {
+        this.dropPreload();
+      }
+
       // Prefetch next track ONLY after passing ~50% progress (and >= 10s buffered ahead, or remainder for short tracks), max 1 track ahead
       const requiredBuffer = Math.min(PRELOAD_BUFFER_THRESHOLD_SEC, Math.max(0, dur - cur - 0.5));
       if (
         dur > 0 &&
-        cur / dur >= PRELOAD_PROGRESS_THRESHOLD &&
+        // The phone app queues early: the rest of the song is then spare time if the network or WebView sleeps
+        (cur / dur >= PRELOAD_PROGRESS_THRESHOLD || (window.__auralisNative && cur >= 5)) &&
         bufferedAhead >= requiredBuffer &&
         !this.standbyDeck.preloaded &&
-        !connectivity.isOffline()
+        !knownOffline()
       ) {
         void this.preloadNextTrack();
       }
@@ -857,16 +908,14 @@ export class AuralisAudioEngine {
   }
 
   private peekNextTrack(): Track | null {
-    const { queue, activeList, activeIndex, shuffle, repeat } = useQueueStore.getState();
-    if (queue.length > 0) return queue[0] ?? null;
-    if (activeList.length === 0) return null;
-    if (repeat === 'one' && activeIndex >= 0) return activeList[activeIndex] ?? null;
-    if (shuffle) return null; // avoid preloading wrong track when shuffle is random
-    const nextIdx = activeIndex + 1;
-    if (nextIdx >= activeList.length) {
-      return repeat === 'all' ? (activeList[0] ?? null) : null;
-    }
-    return activeList[nextIdx] ?? null;
+    if (useSettingsStore.getState().sleepTimer.mode === 'end_of_track') return null;
+    return useQueueStore.getState().peekNext();
+  }
+
+  private dropPreload(): void {
+    this.standbyDeck.preloaded = false;
+    this.standbyDeck.trackId = null;
+    window.__auralisNative?.clearNext();
   }
 
   private isTrackCachedForOffline(track: Track): boolean {
@@ -888,11 +937,12 @@ export class AuralisAudioEngine {
     const next = this.peekNextTrack();
     if (!next || this.preloadingTrackId === next.id) return;
     if (this.standbyDeck.trackId === next.id && this.standbyDeck.preloaded) return;
-    if (connectivity.isOffline()) return;
+    if (knownOffline()) return;
 
     this.preloadingTrackId = next.id;
     try {
-      const quality = usePlayerStore.getState().quality;
+      // Each track starts at the connection's best quality; a stall in this one must not lower the next
+      const quality = connectionQuality();
       // Resolve fresh stream URL at ~50% progress so expiring CDN URLs are warm & valid
       const hintForResolve =
         next.sourceType === 'saavn' ? { ...next, previewUrl: '', streamUrl: '' } : next;
@@ -906,6 +956,12 @@ export class AuralisAudioEngine {
       if (standby.el.src !== res.url) {
         this.setDeckSrcSafe(standby, res.url);
       }
+      window.__auralisNative?.queueNext(standby.el, {
+        title: next.title,
+        artist: next.artist,
+        album: next.album || 'Auralis',
+        artwork: buildMediaSessionArtwork(next.artworkUrl),
+      });
     } catch {
       // Preload is best-effort
     } finally {
@@ -914,7 +970,7 @@ export class AuralisAudioEngine {
   }
 
   private async triggerTransition(fadeSec: number): Promise<void> {
-    if (isDocumentHidden()) return;
+    if (isDocumentHidden() || useSettingsStore.getState().sleepTimer.mode === 'end_of_track') return;
     const next = useQueueStore.getState().nextTrack();
     if (!next) return;
 
@@ -923,6 +979,8 @@ export class AuralisAudioEngine {
     const inSlot = this.standbyDeck;
     const token = this.recovery.resetForTrack(next.id);
     this.expiredUrlReResolvedTrackId = null;
+    this.requestedStartSec = 0;
+    inSlot.hasStartedPlaying = false;
 
     try {
       if (!inSlot.preloaded || inSlot.trackId !== next.id || !inSlot.el.src) {
@@ -931,7 +989,7 @@ export class AuralisAudioEngine {
           await this.playTrack(next);
           return;
         }
-        const quality = usePlayerStore.getState().quality;
+        const quality = connectionQuality();
         const { signal } = this.recovery.createAttemptSignal();
         this.recovery.startLoadTimeout(token, next.id);
         const res = await musicProvider.streamUrl(next.id, quality, next, signal);
@@ -945,6 +1003,7 @@ export class AuralisAudioEngine {
       outSlot.preloaded = false;
 
       usePlayerStore.getState().setActiveDeck(inSlot.id);
+      usePlayerStore.getState().setQuality(connectionQuality());
       usePlayerStore.getState().setTrack(next);
       if (this.eventTrack && !this.sentComplete) {
         this.sentComplete = true;
@@ -1020,8 +1079,7 @@ export class AuralisAudioEngine {
     const track = usePlayerStore.getState().currentTrack;
     if (!track || this.immediateRecoveryInFlight) return;
 
-    const slot = this.activeDeck;
-    const resumePos = slot.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
+    const resumePos = this.resumePositionFor(track);
     const shouldResume = this.userIntent === 'playing' && !this.interruptedBySystem;
 
     // On 403 / expired stream URL while online: immediately re-resolve once and resume at exact position
@@ -1048,18 +1106,19 @@ export class AuralisAudioEngine {
     this.handleStreamFailure('error', false);
   }
 
+  /** Until this song is heard, the deck and the clock can still hold the previous song's position. */
+  private resumePositionFor(track: Track): number {
+    const slot = this.activeDeck;
+    if (slot.trackId !== track.id || !slot.hasStartedPlaying) return this.requestedStartSec;
+    return slot.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
+  }
+
   private handleStreamFailure(reason: StreamFailureReason, stepDown: boolean): void {
     const track = usePlayerStore.getState().currentTrack;
     if (!track) return;
 
-    const slot = this.activeDeck;
-    const resumePos = slot.el.currentTime || usePlaybackClockStore.getState().elapsedSec || 0;
+    const resumePos = this.resumePositionFor(track);
     const shouldResume = this.userIntent === 'playing' && !this.interruptedBySystem;
-
-    if (stepDown) {
-      const nextQuality = stepDownQuality(usePlayerStore.getState().quality);
-      usePlayerStore.getState().setQuality(nextQuality);
-    }
 
     if (connectivity.isOffline()) {
       usePlayerStore.getState().setStatus('buffering');
@@ -1102,6 +1161,7 @@ export class AuralisAudioEngine {
     if (signal.aborted || token !== this.recovery.getToken()) return;
 
     const slot = this.activeDeck;
+    slot.trackId = track.id;
     this.setDeckSrcSafe(slot, res.url);
 
     if (resumePositionSec > 0.5) {
@@ -1148,6 +1208,7 @@ export class AuralisAudioEngine {
     const recoveryToken = this.recovery.resetForTrack(track.id);
     this.immediateRecoveryInFlight = false;
     this.expiredUrlReResolvedTrackId = null;
+    this.requestedStartSec = startPositionSec;
     this.userIntent = 'playing';
     this.interruptedBySystem = false;
 
@@ -1164,8 +1225,7 @@ export class AuralisAudioEngine {
 
     await this.ensureInitialized();
 
-    const navConn = (navigator as Navigator & { connection?: NetworkInformationLike }).connection;
-    const initialQuality = pickInitialQualityFromConnection(navConn);
+    const initialQuality = connectionQuality();
     usePlayerStore.getState().setQuality(initialQuality);
     usePlayerStore.getState().setTrack(track);
     usePlaybackClockStore.getState().setClock(startPositionSec, track.duration || 0, 0);
@@ -1175,7 +1235,7 @@ export class AuralisAudioEngine {
     this.applyAlbumPresetForTrack(track);
 
     // Offline guard: if offline and track is not cached/preloaded, stay responsive with clear toast + Retry
-    if (connectivity.isOffline() && !this.isTrackCachedForOffline(track)) {
+    if (knownOffline() && !this.isTrackCachedForOffline(track)) {
       this.userIntent = 'paused';
       const active = this.activeDeck;
       if (active.trackId !== track.id) {
@@ -1240,8 +1300,7 @@ export class AuralisAudioEngine {
 
     // Pause standby deck cleanly
     this.pauseSlotProgrammatically(standby.el);
-    standby.preloaded = false;
-    standby.trackId = null;
+    this.dropPreload();
 
     // Smooth gain down on active deck before swapping src
     if (this.graph && !this.dspBypassedForStability && !this.activeDeck.el.paused) {
@@ -1289,6 +1348,12 @@ export class AuralisAudioEngine {
     } catch (err) {
       if (this.lastResolvingToken !== token || signal.aborted) return;
       this.recovery.clearLoadTimeout();
+      if (unattended()) {
+        // Nobody is there to press Retry: keep the wish to play so recovery resumes when the network returns
+        this.userIntent = 'playing';
+        this.handleStreamFailure('error', false);
+        return;
+      }
       if (connectivity.isOffline()) {
         this.userIntent = 'paused';
         usePlayerStore.getState().setStatus('error', 'Offline — reconnect to stream this track');
@@ -1415,28 +1480,40 @@ export class AuralisAudioEngine {
     useSettingsStore.getState().updateDsp({
       activeProfile: preset.id,
       soundEngineEnabled: true,
-      ...preset.dsp,
+      ...presetDsp(preset),
     });
     if (persistForCurrentAlbum && albumKey && useSettingsStore.getState().rememberAlbumPreset) {
       useSettingsStore.getState().setAlbumPreset(albumKey, preset.id);
     }
   }
 
+  private albumDsp: DspPreferences | null = null;
+  private dspBeforeAlbum: DspPreferences | null = null;
+
   private applyAlbumPresetForTrack(track: Track): void {
     const st = useSettingsStore.getState();
     if (!st.rememberAlbumPreset) return;
     const albumKey = track.album?.trim().toLowerCase();
-    const targetPresetId = albumKey && st.albumPresets[albumKey] ? st.albumPresets[albumKey] : st.defaultPresetId;
-    if (!targetPresetId || targetPresetId === st.dsp.activeProfile) return;
-    const preset = getPresetById(targetPresetId);
+    const albumPresetId = albumKey ? st.albumPresets[albumKey] : undefined;
+    if (this.dspBeforeAlbum && this.albumDsp && st.dsp !== this.albumDsp) {
+      // Whatever the listener changed since the automatic switch is their choice for every song
+      const auto = this.albumDsp;
+      const changed = Object.fromEntries(
+        Object.entries(st.dsp).filter(([key, value]) => value !== auto[key as keyof DspPreferences]),
+      );
+      this.dspBeforeAlbum = 'activeProfile' in changed ? null : { ...this.dspBeforeAlbum, ...changed };
+    }
+    if (!albumPresetId) {
+      if (this.dspBeforeAlbum) useSettingsStore.setState({ dsp: this.dspBeforeAlbum });
+      this.dspBeforeAlbum = this.albumDsp = null;
+      return;
+    }
+    if (albumPresetId === st.dsp.activeProfile) return;
+    const preset = getPresetById(albumPresetId);
+    this.dspBeforeAlbum ??= st.dsp;
     // Apply preset parameters without overwriting defaultPresetId
-    useSettingsStore.setState((prev) => ({
-      dsp: {
-        ...prev.dsp,
-        activeProfile: preset.id,
-        ...preset.dsp,
-      },
-    }));
+    this.albumDsp = { ...st.dsp, activeProfile: preset.id, ...presetTone(preset) };
+    useSettingsStore.setState({ dsp: this.albumDsp });
   }
 
   dispose(): void {

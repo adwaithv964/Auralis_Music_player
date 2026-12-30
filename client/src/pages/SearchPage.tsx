@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type Keyboard
 import { CloseIcon, PlayIcon, SearchIcon } from '../components/ui/Icons';
 import { TrackArtwork } from '../components/ui/TrackArtwork';
 import { TrackRow } from '../components/ui/TrackRow';
+import { pageScroller, usePageScrollMargin } from '../components/ui/pageScroll';
 import { VirtualTrackList } from '../components/ui/VirtualTrackList';
 import { MUSIC_LANGUAGES, formatMusicLanguageLabel } from '../config/musicLanguages';
 import { useAuth } from '../context/useAuth';
@@ -88,12 +89,14 @@ interface VirtualEntityRow {
 
 function VirtualEntityList({ items, label }: { items: VirtualEntityRow[]; label: string }) {
   const parentRef = useRef<HTMLDivElement>(null);
+  const scrollMargin = usePageScrollMargin(parentRef);
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: items.length,
-    getScrollElement: () => parentRef.current,
+    getScrollElement: pageScroller,
     estimateSize: () => 60,
     overscan: 6,
+    scrollMargin,
   });
 
   if (items.length === 0) {
@@ -103,7 +106,7 @@ function VirtualEntityList({ items, label }: { items: VirtualEntityRow[]; label:
   return (
     <div
       ref={parentRef}
-      style={{ maxHeight: 540, overflowY: 'auto', position: 'relative' }}
+      style={{ position: 'relative' }}
       aria-label={label}
     >
       <div style={{ height: virtualizer.getTotalSize(), position: 'relative', width: '100%' }}>
@@ -118,7 +121,7 @@ function VirtualEntityList({ items, label }: { items: VirtualEntityRow[]; label:
                 top: 0,
                 left: 0,
                 width: '100%',
-                transform: `translateY(${vRow.start}px)`,
+                transform: `translateY(${vRow.start - scrollMargin}px)`,
                 paddingBottom: 4,
               }}
             >
@@ -821,7 +824,6 @@ export function SearchPage() {
                 onPlay={(t) => void playTrackList(songs, t)}
                 onToggleLike={(t) => void toggleFavorite(t)}
                 onOpenMenu={(t, x, y) => openContextMenu({ track: t, x, y })}
-                maxHeight={560}
               />
             </section>
           )}

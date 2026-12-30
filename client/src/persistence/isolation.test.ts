@@ -191,3 +191,34 @@ describe('Account isolation & identity-scoped persistence', () => {
     fetchSpy.mockRestore();
   });
 });
+
+describe('storage left by an earlier release', () => {
+  it('opens a newer database version instead of losing settings, queue and history', async () => {
+    vi.resetModules();
+    const { IDBFactory } = await import('fake-indexeddb');
+    vi.stubGlobal('indexedDB', new IDBFactory());
+    await new Promise<void>((resolve) => {
+      const req = indexedDB.open('auralis_v1', 3);
+      req.onupgradeneeded = () => ['playback', 'settings', 'local_roots'].forEach((s) => req.result.createObjectStore(s));
+      req.onsuccess = () => {
+        req.result.close();
+        resolve();
+      };
+    });
+    const db = await import('./db');
+    await db.saveSettingsToDb({ activeProfile: 'rock' }, 'user:old');
+    expect(await db.loadSettingsFromDb('user:old')).toEqual({ activeProfile: 'rock' });
+    vi.unstubAllGlobals();
+  });
+
+  it('has the saved sound ready before the network answers', async () => {
+    const { useSettingsStore } = await import('../stores/settingsStore');
+    const store = () => useSettingsStore.getState();
+    store().resetSettings('user:a');
+    store().updateDsp({ spatialMode: 'cinematic' });
+    store().resetSettings('user:b');
+    expect(store().dsp.spatialMode).toBe('wide');
+    store().resetSettings('user:a');
+    expect(store().dsp.spatialMode).toBe('cinematic');
+  });
+});

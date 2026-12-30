@@ -210,7 +210,6 @@ export function PlaylistPage({ playlistId }: PlaylistPageProps) {
           onOpenMenu={(t, x, y) =>
             openContextMenu({ track: t, x, y, playlistId: isLiked ? undefined : playlist?.id })
           }
-          maxHeight={620}
         />
       )}
     </div>

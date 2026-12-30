@@ -9,7 +9,7 @@ import {
 import { setApiToken } from '../services/api';
 import { connectivity } from '../services/connectivity';
 import { flushPlayEvents } from '../services/events';
-import { AuthContext, type AuthUser, type RegisterRecoveryInput } from './authContextDef';
+import { AuthContext, type AuthUser, type RegisterExtras } from './authContextDef';
 
 const LS_KEYS = [
   'auralis:lastTrack',
@@ -124,6 +124,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         clearTimeout(tid);
         if (!res.ok) {
+          // Only a refusal ends the session; a server or network fault must not sign the listener out
+          if (res.status !== 401 && res.status !== 403) throw new Error(`Server responded ${res.status}`);
           if (authSeqRef.current === seqAtStart) {
             clearLocalStorage();
             publishSessionOwner(null);
@@ -150,6 +152,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentUserRef.current = data.user;
         setAccessToken(data.accessToken);
         setCurrentUser(data.user);
+        setAuthLoading(false);
         return data.accessToken;
       } finally {
         refreshPromiseRef.current = null;
@@ -174,24 +177,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refreshAttempted.current = true;
     const seqAtStart = authSeqRef.current;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const superseded = () => authSeqRef.current !== seqAtStart || Boolean(currentUserRef.current);
 
-    fetch('/api/auth/refresh', {
-      method: 'POST',
-      credentials: 'include',
-      signal: controller.signal,
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          const isAuthRejection = res.status === 401 || res.status === 403;
-          if (isAuthRejection) clearLocalStorage();
-          throw new Error(isAuthRejection ? 'Session expired' : `Server responded ${res.status}`);
+    // Signed in before: keep trying until the server answers. The sign-in page is only for a refused session.
+    const attempt = async (): Promise<void> => {
+      if (superseded()) {
+        setAuthLoading(false);
+        return;
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+      try {
+        const res = await fetch('/api/auth/refresh', {
+          method: 'POST',
+          credentials: 'include',
+          signal: controller.signal,
+        });
+        const refused = res.status === 401 || res.status === 403;
+        if (!res.ok && !refused) throw new Error(`Server responded ${res.status}`);
+        const data = refused ? null : ((await res.json()) as { accessToken: string; user: AuthUser });
+        if (superseded()) {
+          setAuthLoading(false);
+          return;
         }
-        return res.json() as Promise<{ accessToken: string; user: AuthUser }>;
-      })
-      .then((data) => {
-        if (authSeqRef.current !== seqAtStart) return;
+        if (!data) {
+          clearLocalStorage();
+          setApiToken(null, refreshToken, logout, null);
+          resetClientStoresForIdentity(null, { pauseAudio: false });
+          setCurrentUser(null);
+          setAccessToken(null);
+          setAuthLoading(false);
+          return;
+        }
         localStorage.setItem('auralis:hasSession', '1');
         localStorage.setItem(SESSION_OWNER_LS_KEY, data.user.id);
         setApiToken(data.accessToken, refreshToken, logout, data.user.id);
@@ -199,19 +216,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         currentUserRef.current = data.user;
         setAccessToken(data.accessToken);
         setCurrentUser(data.user);
-      })
-      .catch(() => {
-        if (authSeqRef.current !== seqAtStart) return;
-        setApiToken(null, refreshToken, logout, null);
-        resetClientStoresForIdentity(null, { pauseAudio: false });
-        currentUserRef.current = null;
-        setCurrentUser(null);
-        setAccessToken(null);
-      })
-      .finally(() => {
-        clearTimeout(timer);
         setAuthLoading(false);
-      });
+      } catch {
+        setTimeout(() => void attempt(), 3000);
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+    void attempt();
   }, [hasSessionHint, logout, refreshToken]);
 
   // If app started offline with a session hint, automatically refresh when connection returns
@@ -297,19 +309,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       username: string,
       email: string,
       password: string,
-      recovery?: RegisterRecoveryInput,
+      extras: RegisterExtras,
     ) => {
       const seq = ++authSeqRef.current;
-      const payload: Record<string, string> = { username, email, password };
-      if (recovery?.securityQuestion && recovery?.securityAnswer) {
-        payload.securityQuestion = recovery.securityQuestion;
-        payload.securityAnswer = recovery.securityAnswer;
-      }
       const res = await fetch('/api/auth/register', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ username, email, password, ...extras }),
       });
       const data = await parseAuthJson(res, 'Registration failed');
       if (authSeqRef.current !== seq) return data.user;

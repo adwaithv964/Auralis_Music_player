@@ -214,6 +214,22 @@ describe('Zustand stores', () => {
     expect(useQueueStore.getState().nextTrack()?.id).toBe('saavn-2');
   });
 
+  it('peekNext commits to the exact track nextTrack plays, shuffle included, and re-plans on queue changes', () => {
+    const q = useQueueStore.getState();
+    q.setActiveList(Array.from({ length: 12 }, (_, i) => makeTrack(`p${i}`, `Song ${'abcdefghijkl'[i]}x`)), 0);
+    q.setShuffle(true);
+    for (let i = 0; i < 8; i++) {
+      const peeked = useQueueStore.getState().peekNext();
+      expect(peeked).not.toBeNull();
+      expect(useQueueStore.getState().peekNext()?.id).toBe(peeked!.id);
+      expect(useQueueStore.getState().nextTrack()?.id).toBe(peeked!.id);
+    }
+    const urgent = makeTrack('urgent', 'Play Me First');
+    useQueueStore.getState().enqueueNext(urgent);
+    expect(useQueueStore.getState().peekNext()?.id).toBe('urgent');
+    useQueueStore.getState().setShuffle(false);
+  });
+
   it('blocks duplicate tracks across userLane and autoLane even when metadata differs', () => {
     const orig = makeTrack('saavn-10', 'Minnalvala (From "Narivetta")', {
       artist: 'Jakes Bejoy, Sid Sriram',

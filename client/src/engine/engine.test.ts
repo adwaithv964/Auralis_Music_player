@@ -62,9 +62,9 @@ function makeMockAudioContext() {
 }
 
 describe('Auralis Audio Engine & DSP Foundation', () => {
-  it('ports all 18 master presets, 14 EQ presets, and 9 device profiles cleanly', () => {
-    expect(MASTER_PROFILES).toHaveLength(18);
-    expect(EQ_PRESETS).toHaveLength(14);
+  it('ports all 19 master presets, 15 EQ presets, and 9 device profiles cleanly', () => {
+    expect(MASTER_PROFILES).toHaveLength(19);
+    expect(EQ_PRESETS).toHaveLength(15);
     expect(DEVICE_PROFILES).toHaveLength(9);
     for (const eq of EQ_PRESETS) {
       expect(eq.bands).toHaveLength(10);
@@ -82,6 +82,7 @@ describe('Auralis Audio Engine & DSP Foundation', () => {
     expect(pickInitialQualityFromConnection({ saveData: true, effectiveType: '4g' })).toBe('48');
     expect(pickInitialQualityFromConnection({ effectiveType: '2g' })).toBe('48');
     expect(pickInitialQualityFromConnection({ effectiveType: '3g' })).toBe('96');
+    expect(pickInitialQualityFromConnection({ effectiveType: '3g', downlink: 4 })).toBe('320');
     expect(pickInitialQualityFromConnection({ effectiveType: '4g' })).toBe('320');
 
     expect(stepDownQuality('320')).toBe('160');
@@ -514,6 +515,71 @@ describe('AuralisAudioEngine background & network resilience', () => {
     expect(usePlayerStore.getState().currentTrack?.id).toBe('saavn-short-2');
     expect(usePlaybackClockStore.getState().durationSec).toBe(16);
 
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    engine.dispose();
+  });
+
+  it('hands the shuffled next track to the native shell mid-song, and withdraws it when the queue changes', async () => {
+    vi.spyOn(connectivity, 'isOffline').mockReturnValue(false);
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    vi.spyOn(musicProvider, 'streamUrl').mockImplementation(async (id) => ({
+      url: `https://aac.saavncdn.com/1/${id}_320.mp4`,
+      quality: '320',
+      contentType: 'audio/mp4',
+      via: 'saavn-direct',
+    }));
+    const shell = { queueNext: vi.fn(), clearNext: vi.fn(), setDsp: vi.fn() };
+    window.__auralisNative = shell;
+    const mk = (id: string, title: string): Track => ({
+      id, title, artist: 'A', album: 'Al', duration: 200, genre: 'Music', language: 'malayalam',
+      artworkUrl: '', previewUrl: '', sourceType: 'saavn',
+    });
+    const list = [mk('n1', 'Alpha'), mk('n2', 'Bravo'), mk('n3', 'Charlie'), mk('n4', 'Delta')];
+    useQueueStore.getState().resetQueue();
+    useQueueStore.getState().setActiveList(list, 0);
+    useQueueStore.getState().setShuffle(true);
+    useSettingsStore.getState().cancelSleepTimer();
+
+    const engine = new AuralisAudioEngine();
+    await engine.playTrack(list[0]!);
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true });
+    const el = (engine as unknown as { activeDeck: { el: HTMLAudioElement } }).activeDeck.el;
+    Object.defineProperty(el, 'duration', { value: 200, configurable: true });
+    Object.defineProperty(el, 'currentTime', { value: 120, writable: true, configurable: true });
+    Object.defineProperty(el, 'buffered', {
+      value: { length: 1, start: () => 0, end: () => 200 },
+      configurable: true,
+    });
+    const tick = async () => {
+      await vi.advanceTimersByTimeAsync(400);
+      el.dispatchEvent(new Event('timeupdate'));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+
+    await tick();
+    const planned = useQueueStore.getState().peekNext()!;
+    expect(shell.queueNext).toHaveBeenCalledTimes(1);
+    expect(shell.queueNext.mock.calls[0]![1]).toMatchObject({ title: planned.title });
+
+    // "Play next" after the hand-off must replace what native would auto-advance to
+    useQueueStore.getState().enqueueNext(mk('n9', 'Zulu'));
+    await tick();
+    expect(shell.clearNext).toHaveBeenCalled();
+    expect(shell.queueNext.mock.calls.at(-1)![1]).toMatchObject({ title: 'Zulu' });
+
+    // Sleep timer "end of track" must leave nothing for native to advance to
+    shell.clearNext.mockClear();
+    shell.queueNext.mockClear();
+    useSettingsStore.getState().setSleepTimer('end_of_track');
+    await tick();
+    await tick();
+    expect(shell.clearNext).toHaveBeenCalled();
+    expect(shell.queueNext).not.toHaveBeenCalled();
+
+    useSettingsStore.getState().cancelSleepTimer();
+    useQueueStore.getState().setShuffle(false);
+    delete window.__auralisNative;
     Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
     engine.dispose();
   });

@@ -5,6 +5,7 @@
    ========================================================================== */
 
 :root {
+  color-scheme: dark; /* native sliders, selects and date fields follow the theme */
   /* Surfaces (Warm Ink) */
   --bg-base: #14110F;
   --bg-surface: #1C1815;
@@ -96,6 +97,7 @@
 
 /* Optional Light Theme: Warm Paper */
 [data-theme="light"] {
+  color-scheme: light;
   --bg-base: #F6F1E8;
   --bg-surface: #EDE5D8;
   --bg-surface-elevated: #E4DAC9;

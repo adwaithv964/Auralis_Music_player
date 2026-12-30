@@ -128,7 +128,7 @@ async function resolveCuratedArtist(name, language = 'malayalam', { force = fals
   const cleanName = String(name || '').trim();
   if (!cleanName) return null;
   const normLang = normalizeLang(language);
-  const key = `disc:artist:v2:${cleanName.toLowerCase()}`;
+  const key = `disc:artist:v3:${cleanName.toLowerCase()}`;
 
   const cached = await discoveryCache.getOrFetch(
     key,
@@ -138,6 +138,7 @@ async function resolveCuratedArtist(name, language = 'malayalam', { force = fals
       const data = await fetchSaavnQueued(url, {
         language: normLang === 'all' ? 'malayalam' : normLang,
         allowGatewayFallback: true,
+        timeoutMs: 3500,
       });
       const results = Array.isArray(data?.results) ? data.results : [];
       if (results.length === 0) return null;
@@ -146,7 +147,8 @@ async function resolveCuratedArtist(name, language = 'malayalam', { force = fals
       const exact = results.find(
         (r) => decodeHtmlEntities(r?.name || '').trim().toLowerCase() === targetLower,
       );
-      const picked = exact || results[0];
+      // Entries that join several people under one name have no photo or page of their own
+      const picked = exact || results.find((r) => !/[,&]| and /i.test(decodeHtmlEntities(r?.name || '')));
       if (!picked?.id) return null;
 
       const resolvedName = decodeHtmlEntities(picked.name || cleanName).trim() || cleanName;
@@ -176,7 +178,7 @@ async function getPopularArtistsForLanguage(langOrLangs = 'malayalam', { force =
   const langsKey = formatLangsKey(langList);
   const isSingleAll = langList.length === 1 && langList[0] === 'all';
   const isMulti = langList.length > 1;
-  const cacheKey = `disc:popular_artists:v2:${langsKey}`;
+  const cacheKey = `disc:popular_artists:v3:${langsKey}`;
 
   const cached = await discoveryCache.getOrFetch(
     cacheKey,

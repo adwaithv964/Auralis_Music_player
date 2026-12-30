@@ -91,12 +91,12 @@
 
 .langBtnActive {
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
 }
 
 .langBtnActive:hover {
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
 }
 
 /* Mood chips */
@@ -238,6 +238,7 @@
 }
 
 .shelfShowAll {
+  white-space: nowrap;
   min-height: 44px;
   padding: 6px 12px;
   border: none;
@@ -637,6 +638,11 @@
   background: linear-gradient(180deg, var(--header-tint, var(--now-tint)) 0%, var(--bg-surface) 320px);
 }
 
+/* The colour taken from the artwork is always dark: unreadable behind the light theme's dark text */
+[data-theme='light'] .detailHeader {
+  background: linear-gradient(180deg, var(--now-tint) 0%, var(--bg-surface) 320px);
+}
+
 .detailArt {
   width: 168px;
   height: 168px;
@@ -656,6 +662,7 @@
     margin: -14px -14px 4px;
     padding: 20px 14px 16px;
     gap: 16px;
+    align-items: center;
   }
 }
 
@@ -688,7 +695,7 @@
   border-radius: 999px;
   border: 1px solid var(--accent);
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
   font-size: 14px;
   font-weight: 700;
   cursor: pointer;
@@ -799,6 +806,11 @@
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
   gap: 16px;
+  align-items: start;
+}
+
+.settingsGrid > div:empty {
+  display: none; /* Phone Sound exists only in the phone app */
 }
 
 .settingsCard {

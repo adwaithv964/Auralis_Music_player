@@ -1,6 +1,7 @@
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useRef } from 'react';
 import type { Track } from '../../providers/schemas';
+import { pageScroller, usePageScrollMargin } from './pageScroll';
 import { TrackRow } from './TrackRow';
 
 interface VirtualTrackListProps {
@@ -11,11 +12,11 @@ interface VirtualTrackListProps {
   onPlay: (track: Track) => void;
   onToggleLike?: (track: Track) => void;
   onOpenMenu: (track: Track, x: number, y: number) => void;
-  maxHeight?: number | string;
 }
 
 /**
  * Virtualised 56 px track list using @tanstack/react-virtual.
+ * Scrolls with the page: a second scroll area inside it traps the finger on a phone.
  * Automatically virtualises every list > 30 rows, and renders cleanly for smaller lists too.
  */
 export function VirtualTrackList({
@@ -26,18 +27,19 @@ export function VirtualTrackList({
   onPlay,
   onToggleLike,
   onOpenMenu,
-  maxHeight = 560,
 }: VirtualTrackListProps) {
   const parentRef = useRef<HTMLDivElement>(null);
   const favSet = new Set(favorites);
 
   const shouldVirtualize = tracks.length > 30;
+  const scrollMargin = usePageScrollMargin(parentRef);
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({
     count: tracks.length,
-    getScrollElement: () => parentRef.current,
+    getScrollElement: pageScroller,
     estimateSize: () => 56,
     overscan: 6,
+    scrollMargin,
     enabled: shouldVirtualize,
   });
 
@@ -62,14 +64,7 @@ export function VirtualTrackList({
   }
 
   return (
-    <div
-      ref={parentRef}
-      style={{
-        maxHeight,
-        overflowY: 'auto',
-        position: 'relative',
-      }}
-    >
+    <div ref={parentRef}>
       <div
         style={{
           height: `${virtualizer.getTotalSize()}px`,
@@ -89,7 +84,7 @@ export function VirtualTrackList({
                 left: 0,
                 width: '100%',
                 height: `${vRow.size}px`,
-                transform: `translateY(${vRow.start}px)`,
+                transform: `translateY(${vRow.start - scrollMargin}px)`,
               }}
             >
               <TrackRow

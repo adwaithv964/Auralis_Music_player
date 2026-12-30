@@ -39,7 +39,7 @@ const PlaylistImportSession = require('./models/PlaylistImportSession');
 const User     = require('./models/User');
 const UserAuth = require('./models/UserAuth');
 const { fetchTrending } = require('./trendingService');
-const { requireAuth, optionalAuth } = require('./middleware/auth');
+const { requireAuth, optionalAuth, requireAdmin } = require('./middleware/auth');
 const { getShelves, getMoreShelfItems, startPrewarmScheduler } = require('./discovery/shelves');
 const { getArtistDetailsByIdOrName } = require('./discovery/artists');
 const { fetchMoodTracks } = require('./discovery/moods');
@@ -71,28 +71,31 @@ const {
   validateSaavnGatewayUrl,
   validateSaavnStreamQuery,
   validatePreferencesPatch,
+  AUDIUS_HOSTS,
+  ARTWORK_HOSTS,
+  parseAllowedUrl,
 } = require('./security/requestValidation');
 const { searchAll } = require('./search');
 const {
   findBestMusicVideo,
-  updateTrackOffset,
   setAdminVideoOverride,
   getQuotaStatus,
+  sanitizeMessage,
 } = require('./videoCompanionService');
 const jwt        = require('jsonwebtoken');
 const bcrypt     = require('bcryptjs');
 const cookieParser = require('cookie-parser');
 const { getAuthConfig } = require('./config/authConfig');
-const { validateSecurityQuestionSetup } = require('./validators/authResetValidator');
+const { validateEmail, validatePassword, validateSecurityQuestionSetup } = require('./validators/authResetValidator');
 const { createEmailService } = require('./services/emailService');
 const { createAuthResetRepository } = require('./repositories/authResetRepository');
 const { createPasswordResetService } = require('./services/passwordResetService');
-const { createAuthResetController } = require('./controllers/authResetController');
+const { createAuthResetController, getClientIp } = require('./controllers/authResetController');
 const { createAuthResetRouter } = require('./routes/authResetRoutes');
 
 // ── JWT secrets ────────────────────────────────────────────────────────────
-const ACCESS_SECRET  = process.env.JWT_ACCESS_SECRET  || process.env.SESSION_SECRET || 'auralis-access-change-me';
-const REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || process.env.SESSION_SECRET || 'auralis-refresh-change-me';
+const authCfg = getAuthConfig();
+const { accessSecret: ACCESS_SECRET, refreshSecret: REFRESH_SECRET } = authCfg;
 const ACCESS_TTL  = '15m';
 const REFRESH_TTL = '7d';
 
@@ -102,8 +105,16 @@ function signAccessToken(userId, role) {
 }
 
 /** Sign a long-lived refresh token */
-function signRefreshToken(userId) {
-  return jwt.sign({ sub: String(userId) }, REFRESH_SECRET, { expiresIn: REFRESH_TTL });
+function signRefreshToken(userId, sessionId) {
+  return jwt.sign({ sub: String(userId), jti: sessionId }, REFRESH_SECRET, { expiresIn: REFRESH_TTL });
+}
+
+/** Opens a revocable session (at most 5 per user): sets the refresh cookie, returns an access token. */
+async function startSession(res, userId, role) {
+  const sessionId = crypto.randomUUID();
+  await UserAuth.updateOne({ _id: userId }, { $push: { refreshTokens: { $each: [sessionId], $slice: -5 } } });
+  setRefreshCookie(res, signRefreshToken(userId, sessionId));
+  return signAccessToken(userId, role);
 }
 
 const port         = process.env.PORT || 4173;
@@ -125,6 +136,25 @@ const allowedOrigins = Array.from(
 );
 
 const app = express();
+app.disable('x-powered-by');
+
+// shortcut: counted per server instance, so the real ceiling scales with instances; use Vercel WAF rules if abused.
+const API_CALLS_PER_MINUTE = 600; // high because mobile carriers put many listeners behind one address
+const apiCalls = new Map();
+let apiWindowStart = 0;
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  const now = Date.now();
+  if (now - apiWindowStart > 60_000) {
+    apiCalls.clear();
+    apiWindowStart = now;
+  }
+  const ip = getClientIp(req);
+  const calls = (apiCalls.get(ip) || 0) + 1;
+  apiCalls.set(ip, calls);
+  if (calls > API_CALLS_PER_MINUTE) return res.status(429).json({ error: 'Too many requests. Please slow down.' });
+  next();
+});
 app.use(cors({
   origin: allowedOrigins,
   credentials: true,
@@ -135,29 +165,6 @@ app.use(cookieParser());
 // ── Health & Readiness Probes (Ultra-fast, zero DB overhead for Uptime Monitors) ─
 app.get(["/healthz", "/api/healthz"], (req, res) => {
   res.status(200).json({ status: "ok", version: "parity-v5", timestamp: new Date().toISOString() });
-});
-
-app.get("/api/probe", async (req, res) => {
-  const q = req.query.q || "operation mole";
-  const userAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36';
-  const headers = { 'User-Agent': userAgent, 'Accept': 'application/json', 'Cookie': 'geo=IN' };
-
-  const out = {};
-  try {
-    const r1 = await fetch(`https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&q=${encodeURIComponent(q)}&n=10&p=1&_format=json&_marker=0&api_version=4`, { headers });
-    out.albumStatus = r1.status;
-    const t1 = await r1.text();
-    out.albumRawSnippet = t1.substring(0, 300);
-  } catch (e) { out.albumError = e.message; }
-
-  try {
-    const r2 = await fetch(`https://www.jiosaavn.com/api.php?__call=autocomplete.get&query=${encodeURIComponent(q)}&_format=json&_marker=0&ctx=wap6dot0`, { headers });
-    out.autoStatus = r2.status;
-    const t2 = await r2.text();
-    out.autoRawSnippet = t2.substring(0, 300);
-  } catch (e) { out.autoError = e.message; }
-
-  res.json(out);
 });
 
 app.get(["/readyz", "/api/readyz"], wrap(async (req, res) => {
@@ -195,7 +202,7 @@ app.use((req, res, next) => {
 mongoose.set('bufferTimeoutMS', 3000);
 
 const DB_ROUTES = [
-  '/api/bootstrap', '/api/playlists', '/api/tracks', '/api/history',
+  '/api/bootstrap', '/api/playlists', '/api/history',
   '/api/favorites', '/api/library', '/api/preferences', '/api/excluded', '/api/auth', '/api/import'
 ];
 const OPTIONAL_DB_ROUTES = [
@@ -961,7 +968,13 @@ async function withUserUpdate(authId, mutator) {
 function wrap(fn) {
   return async (req, res, next) => {
     try { await fn(req, res, next); }
-    catch (e) { console.error('[API]', e.message); res.status(500).json({ error: e.message }); }
+    catch (e) {
+      if (res.headersSent) return res.end();
+      if (e.status) return res.status(e.status).json({ error: e.message, ...(e.code ? { code: e.code } : {}) });
+      if (e.name === 'ValidationError') return res.status(400).json({ error: Object.values(e.errors)[0].message });
+      console.error('[API]', e.message);
+      res.status(500).json({ error: 'Something went wrong. Please try again.' });
+    }
   };
 }
 
@@ -994,19 +1007,18 @@ function clearRefreshCookie(res) {
 
 // POST /api/auth/register
 app.post('/api/auth/register', wrap(async (req, res) => {
-  const { username, email, password, securityQuestion, securityAnswer } = req.body;
+  const { username, email, password, securityQuestion, securityAnswer, emailCode, emailChallengeId } = req.body || {};
+  await passwordResetService.enforceLimit('register-submit-ip', getClientIp(req), 30);
 
   // Validation
   if (!username || !email || !password) {
     return res.status(400).json({ error: 'username, email and password are required' });
   }
-  if (typeof password !== 'string' || password.length < 8) {
-    return res.status(400).json({ error: 'Password must be at least 8 characters' });
-  }
-  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-    return res.status(400).json({ error: 'Invalid email address' });
-  }
+  const pwCheck = validatePassword(password);
+  if (!pwCheck.ok) return res.status(400).json({ error: pwCheck.error });
+  const emailCheck = validateEmail(email);
+  if (!emailCheck.ok) return res.status(400).json({ error: emailCheck.error });
+  const normalizedEmail = emailCheck.value;
 
   let savedQuestion = '';
   let securityAnswerHash = '';
@@ -1029,12 +1041,19 @@ app.post('/api/auth/register', wrap(async (req, res) => {
     return res.status(409).json({ error: `This ${field} is already taken` });
   }
 
+  await passwordResetService.consumeRegistrationCode({
+    email: normalizedEmail,
+    challengeId: emailChallengeId,
+    code: String(emailCode ?? '').trim(),
+  });
+
   // Hash password (salt rounds 12) + generate one-time backup recovery code
   const passwordHash = await bcrypt.hash(password, 12);
   const initialRecovery = await passwordResetService.createInitialRecoveryRecord();
   const auth = await new UserAuth({
     username: String(username).trim(),
     email: normalizedEmail,
+    emailVerifiedAt: new Date(),
     passwordHash,
     securityQuestion: savedQuestion,
     securityAnswerHash,
@@ -1042,14 +1061,7 @@ app.post('/api/auth/register', wrap(async (req, res) => {
     recoveryUpdatedAt: new Date(),
   }).save();
 
-  // Issue tokens
-  const accessToken  = signAccessToken(auth._id, auth.role);
-  const refreshToken = signRefreshToken(auth._id);
-  const hashedRT     = await bcrypt.hash(refreshToken, 10);
-  auth.refreshTokens.push(hashedRT);
-  await auth.save();
-
-  setRefreshCookie(res, refreshToken);
+  const accessToken = await startSession(res, auth._id, auth.role);
   res.status(201).json({
     accessToken,
     recoveryCode: initialRecovery.recoveryCode,
@@ -1057,40 +1069,48 @@ app.post('/api/auth/register', wrap(async (req, res) => {
   });
 }));
 
+const NO_USER_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString('hex'), 12);
+
 // POST /api/auth/login
 app.post('/api/auth/login', wrap(async (req, res) => {
-  const { email, password } = req.body;
-  if (!email || !password) {
+  const { email, password } = req.body || {};
+  if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
     return res.status(400).json({ error: 'email and password are required' });
   }
 
-  const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
-  const auth = await UserAuth.findOne({ email: normalizedEmail }).select('+passwordHash +refreshTokens');
-  if (!auth) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const ip = getClientIp(req);
+  const loginKey = `${ip}:${normalizedEmail}`; // per address, so a stranger cannot lock the owner out
+  await passwordResetService.enforceLimit('login-ip', ip, 100);
+  await passwordResetService.enforceLimit('login', loginKey, 10);
+
+  const auth = await UserAuth.findOne({ email: normalizedEmail }).select('+passwordHash');
+  // Compare against a dummy hash too, so response time does not reveal which emails exist
+  const valid = await bcrypt.compare(password, auth?.passwordHash || NO_USER_HASH);
+  if (!auth || !valid) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
 
-  const valid = await bcrypt.compare(password, auth.passwordHash);
-  if (!valid) {
-    return res.status(401).json({ error: 'Invalid email or password' });
-  }
-
-  // Issue tokens
-  const accessToken  = signAccessToken(auth._id, auth.role);
-  const refreshToken = signRefreshToken(auth._id);
-  const hashedRT     = await bcrypt.hash(refreshToken, 10);
-
-  // Keep at most 5 refresh tokens (FIFO — rotate oldest out)
-  auth.refreshTokens.push(hashedRT);
-  if (auth.refreshTokens.length > 5) auth.refreshTokens.shift();
-  await auth.save();
-
-  setRefreshCookie(res, refreshToken);
+  await passwordResetService.clearLimit('login', loginKey);
+  const accessToken = await startSession(res, auth._id, auth.role);
   res.json({
     accessToken,
     user: { id: auth._id, username: auth.username, email: auth.email, role: auth.role },
   });
 }));
+
+/**
+ * Returns the stored session entry this refresh token belongs to, or undefined.
+ * Tokens without a jti predate session ids; bcrypt only saw their first 72 bytes, so any of a user's
+ * old tokens matched any other. Remove that branch 7 days (REFRESH_TTL) after release.
+ */
+async function findSession(auth, token, { jti }) {
+  if (jti) return auth.refreshTokens.find((s) => s === jti);
+  for (const hash of auth.refreshTokens) {
+    if (hash.startsWith('$2') && (await bcrypt.compare(token, hash))) return hash;
+  }
+  return undefined;
+}
 
 // POST /api/auth/refresh — exchange refresh cookie for new access token
 app.post('/api/auth/refresh', wrap(async (req, res) => {
@@ -1111,29 +1131,22 @@ app.post('/api/auth/refresh', wrap(async (req, res) => {
     return res.status(401).json({ error: 'User not found' });
   }
 
-  // Verify the incoming token matches one of the stored hashes
-  let matchIdx = -1;
-  for (let i = 0; i < auth.refreshTokens.length; i++) {
-    if (await bcrypt.compare(token, auth.refreshTokens[i])) { matchIdx = i; break; }
-  }
-  if (matchIdx === -1) {
-    // Possible token reuse — invalidate ALL tokens (security measure)
-    auth.refreshTokens = [];
-    await auth.save();
+  const session = await findSession(auth, token, payload);
+  if (!session) {
     clearRefreshCookie(res);
-    return res.status(401).json({ error: 'Refresh token reuse detected — please log in again' });
+    return res.status(401).json({ error: 'Session ended — please log in again' });
   }
 
-  // Rotate: remove old, add new
-  const newRefreshToken = signRefreshToken(auth._id);
-  const hashedNewRT     = await bcrypt.hash(newRefreshToken, 10);
-  auth.refreshTokens.splice(matchIdx, 1, hashedNewRT);
-  if (auth.refreshTokens.length > 5) auth.refreshTokens.shift();
-  await auth.save();
-
-  setRefreshCookie(res, newRefreshToken);
+  let accessToken;
+  if (payload.jti) {
+    setRefreshCookie(res, signRefreshToken(auth._id, payload.jti));
+    accessToken = signAccessToken(auth._id, auth.role);
+  } else {
+    await UserAuth.updateOne({ _id: auth._id }, { $pull: { refreshTokens: session } });
+    accessToken = await startSession(res, auth._id, auth.role);
+  }
   res.json({
-    accessToken: signAccessToken(auth._id, auth.role),
+    accessToken,
     user: { id: auth._id, username: auth.username, email: auth.email, role: auth.role },
   });
 }));
@@ -1146,12 +1159,8 @@ app.post('/api/auth/logout', wrap(async (req, res) => {
       const payload = jwt.verify(token, REFRESH_SECRET);
       const auth    = await UserAuth.findById(payload.sub).select('+refreshTokens');
       if (auth) {
-        // Remove the matching hashed token
-        const results = await Promise.all(
-          auth.refreshTokens.map(h => bcrypt.compare(token, h))
-        );
-        auth.refreshTokens = auth.refreshTokens.filter((_, i) => !results[i]);
-        await auth.save();
+        const session = await findSession(auth, token, payload);
+        if (session) await UserAuth.updateOne({ _id: auth._id }, { $pull: { refreshTokens: session } });
       }
     } catch (_) { /* expired token on logout is fine — just clear the cookie */ }
   }
@@ -1167,7 +1176,6 @@ app.get('/api/auth/me', requireAuth, wrap(async (req, res) => {
 }));
 
 // ── Password Reset & Account Recovery (/api/auth/password-reset/*, /api/auth/security/*) ──
-const authCfg = getAuthConfig();
 const emailService = createEmailService({ configProvider: getAuthConfig });
 const authResetRepo = createAuthResetRepository();
 const passwordResetService = createPasswordResetService({
@@ -1181,12 +1189,7 @@ const authResetController = createAuthResetController({
   passwordResetService,
   clearRefreshCookie,
   rotateSessionAfterPasswordChange: async (res, user) => {
-    const newAccessToken = signAccessToken(user.id, user.role);
-    const newRefreshToken = signRefreshToken(user.id);
-    const hashedRT = await bcrypt.hash(newRefreshToken, 10);
-    await UserAuth.findByIdAndUpdate(user.id, { $set: { refreshTokens: [hashedRT] } });
-    setRefreshCookie(res, newRefreshToken);
-    return { accessToken: newAccessToken, user };
+    return { accessToken: await startSession(res, user.id, user.role), user };
   },
 });
 app.use('/api/auth', createAuthResetRouter({ controller: authResetController, requireAuth }));
@@ -1195,24 +1198,6 @@ app.use('/api/auth', createAuthResetRouter({ controller: authResetController, re
 
 //  ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ? ?
 
-
-// ── Resolve title+artist+album → verified stream URL ─────────────────────
-app.get("/api/youtube/resolve", wrap(async (req, res) => {
-  const reqId = req.headers['x-request-id'] || req.query.requestId || Math.random().toString(36).slice(2, 8);
-  res.setHeader('X-Request-Id', reqId);
-  const { title, artist, album } = req.query;
-  if (!title) return res.status(400).json({ error: "title required", requestId: reqId });
-
-  console.log(`[resolve][${reqId}] Request: title="${title}" artist="${artist || ''}" album="${album || ''}"`);
-  const resolved = await resolveVerifiedAudioStream(title, artist, album);
-  if (resolved?.streamUrl) {
-    console.log(`[resolve][${reqId}] Success via ${resolved.via}`);
-    return res.json({ ...resolved, requestId: reqId });
-  }
-
-  console.warn(`[resolve][${reqId}] No verified stream found`);
-  return res.status(404).json({ error: "Track unavailable: no verified audio stream found for requested song", requestId: reqId });
-}));
 
 // ── Video Companion Match: Resolve track to verified official YouTube video ───
 app.get("/api/youtube/video-match", wrap(async (req, res) => {
@@ -1234,16 +1219,7 @@ app.get("/api/youtube/video-match", wrap(async (req, res) => {
   return res.json({ ...match, requestId: reqId });
 }));
 
-app.patch("/api/video-map/:trackId/offset", optionalAuth, wrap(async (req, res) => {
-  const offsetSec = Number(req.body?.offsetSec);
-  if (!Number.isFinite(offsetSec)) {
-    return res.status(400).json({ error: "offsetSec must be a number" });
-  }
-  const result = await updateTrackOffset(req.params.trackId, offsetSec);
-  res.json(result);
-}));
-
-app.put("/api/video-map/:trackId/override", requireAuth, wrap(async (req, res) => {
+app.put("/api/video-map/:trackId/override", requireAuth, requireAdmin, wrap(async (req, res) => {
   const { videoId = '', videoUrl = '', offsetSec = 0, remove = false } = req.body || {};
   if (videoId && !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
     return res.status(400).json({ error: "Invalid YouTube videoId" });
@@ -1298,7 +1274,7 @@ app.get("/api/youtube/stream", wrap(async (req, res) => {
     entry = await resolveAudioUrl(id);
   } catch (err) {
     console.warn(`[yt-stream][${reqId}] All methods failed for ${id}: ${err.message}`);
-    return res.status(500).json({ error: "Audio unavailable", detail: err.message, requestId: reqId });
+    return res.status(500).json({ error: "Audio unavailable", requestId: reqId });
   }
 
   // For ytdl-core or yt-dlp resolved URLs: stream via yt-dlp which handles
@@ -1358,22 +1334,16 @@ app.get("/api/youtube/stream", wrap(async (req, res) => {
 
 // ── Artwork proxy ──────────────────────────────────────────────────────
 app.get("/api/artwork", wrap(async (req, res) => {
-  const rawUrl = req.query.url;
-  if (!rawUrl) return res.status(400).json({ error: "url required" });
-  let parsed;
-  try { parsed = new URL(rawUrl); } catch (_) { return res.status(400).json({ error: "Invalid URL" }); }
-  if (!["http:", "https:"].includes(parsed.protocol)) return res.status(403).json({ error: "Protocol not allowed" });
-  const h = parsed.hostname;
-  if (/^(127\.|\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|localhost|0\.0\.0\.0)/i.test(h))
-    return res.status(403).json({ error: "Private IP not allowed" });
+  const parsed = parseAllowedUrl(req.query.url, ARTWORK_HOSTS);
+  if (!parsed) return res.status(403).json({ error: "Artwork host not allowed" });
   // Use full browser UA — Apple CDN (mzstatic.com) and others block minimal UA strings
   const upstream = await fetch(parsed.toString(), {
-    redirect: "follow",
+    redirect: "error",
     headers: {
       "User-Agent":      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
       "Accept":          "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
       "Accept-Language": "en-US,en;q=0.9",
-      "Referer":         "https://" + h + "/",
+      "Referer":         parsed.origin + "/",
       "Sec-Fetch-Dest":  "image",
       "Sec-Fetch-Mode":  "no-cors",
     },
@@ -1381,8 +1351,9 @@ app.get("/api/artwork", wrap(async (req, res) => {
   });
   if (!upstream.ok) return res.status(502).json({ error: "Upstream " + upstream.status });
   const ct = upstream.headers.get("content-type") || "image/jpeg";
-  if (!ct.startsWith("image/") && ct !== "application/octet-stream")
-    return res.status(502).json({ error: "Bad upstream content-type: " + ct });
+  // SVG can carry script and would run on our own origin
+  if (ct.includes("svg") || (!ct.startsWith("image/") && ct !== "application/octet-stream"))
+    return res.status(502).json({ error: "Upstream is not an image" });
   res.set({
     "Content-Type":                ct.startsWith("image/") ? ct : "image/jpeg",
     "Cache-Control":               "public, max-age=604800",
@@ -1393,13 +1364,8 @@ app.get("/api/artwork", wrap(async (req, res) => {
 
 // "?"? Audius stream proxy "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
 app.get("/api/stream", wrap(async (req, res) => {
-  const rawUrl = req.query.url;
-  if (!rawUrl) return res.status(400).json({ error: "url required" });
-  const parsed  = new URL(rawUrl);
-  const allowed = ["open-audio-validator.com", "audius.co", "staked.cloud", "theblueprint.xyz", "decentralizeaudio.xyz", "audiusindex.org"];
-  const ok = ["http:", "https:"].includes(parsed.protocol)
-    && allowed.some(h => parsed.hostname === h || parsed.hostname.endsWith(`.${h}`));
-  if (!ok) return res.status(403).json({ error: "Not allowed" });
+  const parsed = parseAllowedUrl(req.query.url, AUDIUS_HOSTS);
+  if (!parsed) return res.status(403).json({ error: "Not allowed" });
   const upstream = await fetch(parsed.toString(), { headers: { Range: req.headers.range || "bytes=0-" } });
   const ct = upstream.headers.get("content-type") || "audio/mpeg";
   const cl = upstream.headers.get("content-length");
@@ -1580,7 +1546,8 @@ app.get("/api/artist/:id", wrap(async (req, res) => {
     return res.status(400).json({ error: "Artist identifier is required" });
   }
   const details = await getArtistDetailsByIdOrName(idOrName, lang);
-  res.setHeader("Cache-Control", "public, max-age=3600");
+  // An empty answer is usually a slow provider: caching it would keep the page empty for an hour
+  res.setHeader("Cache-Control", details.topSongs.length ? "public, max-age=3600" : "no-store");
   res.json(details);
 }));
 
@@ -1762,32 +1729,6 @@ app.get("/api/bootstrap", requireAuth, wrap(async (req, res) => {
   });
 }));
 
-app.get("/api/tracks", optionalAuth, wrap(async (req, res) => {
-  if (!req.userId) return res.json({ tracks: [] });
-  const user = await getUserByAuthId(req.userId);
-  const ownedIds = Array.from(new Set([
-    ...(user.library?.savedTrackIds || []),
-    ...(user.library?.externalTrackIds || []),
-    ...(user.library?.importedTrackIds || []),
-  ])).filter(Boolean);
-  if (ownedIds.length === 0) return res.json({ tracks: [] });
-  const q = (req.query.q || "").toLowerCase();
-  const filter = { id: { $in: ownedIds } };
-  if (q) filter.$or = [{ title: { $regex: q, $options: "i" } }, { artist: { $regex: q, $options: "i" } }];
-  res.json({ tracks: await Track.find(filter).limit(200).lean() });
-}));
-
-app.post("/api/tracks", requireAuth, wrap(async (req, res) => {
-  const data  = { ...req.body, id: req.body.id || `api-${Date.now()}` };
-  const track = await Track.findOneAndUpdate({ id: data.id }, data, { upsert: true, new: true });
-  const user = await getUserByAuthId(req.userId);
-  if (!user.library.savedTrackIds.includes(data.id)) user.library.savedTrackIds.push(data.id);
-  if (!user.library.externalTrackIds.includes(data.id)) user.library.externalTrackIds.push(data.id);
-  user.markModified("library");
-  await user.save();
-  res.status(201).json({ track });
-}));
-
 // PATCH /api/preferences — merge partial updates (volume, language, musicLanguages, shuffle, repeat, theme…)
 app.patch("/api/preferences", requireAuth, wrap(async (req, res) => {
   const check = validatePreferencesPatch(req.body);
@@ -1867,22 +1808,6 @@ app.delete("/api/favorites/:id", requireAuth, wrap(async (req, res) => {
     u.markModified("library");
   });
   res.json({ favorites: user.favorites, likedSongs: user.likedSongs });
-}));
-
-app.post("/api/library/tracks", requireAuth, wrap(async (req, res) => {
-  const trackData = req.body.track || req.body;
-  if (!trackData?.id) return res.status(400).json({ error: "id required" });
-  await Track.findOneAndUpdate({ id: trackData.id }, trackData, { upsert: true });
-  const user = await withUserUpdate(req.userId, (u) => {
-    const add = (arr, v) => { if (!arr.includes(v)) arr.push(v); };
-    add(u.favorites, trackData.id);
-    add(u.library.savedTrackIds, trackData.id);
-    add(u.library.externalTrackIds, trackData.id);
-    u.library.recentlyAdded.unshift({ id: trackData.id, at: Date.now() });
-    if (u.library.recentlyAdded.length > 40) u.library.recentlyAdded.length = 40;
-    u.markModified("library");
-  });
-  res.status(201).json({ track: trackData, favorites: user.favorites });
 }));
 
 // "?"? Excluded (taste profile) "?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?"?
@@ -2208,35 +2133,6 @@ app.delete("/api/playlists/:id/tracks/:trackId", requireAuth, wrap(async (req, r
   playlist.markModified("tracks");
   await playlist.save();
   res.json({ playlist: playlistJSON(playlist) });
-}));
-
-app.get("/api/ytdlp-test", wrap(async (req, res) => {
-  const testVideoId = req.query.id || "MKnHHXMD3Bg";
-
-  const test = async (fn) => {
-    try { const r = await fn(); return { ok: true, contentType: r.contentType, url: r.url?.slice(0, 80) + "?" }; }
-    catch (e) { return { ok: false, error: e.message.slice(0, 200) }; }
-  };
-
-  const [cobalt, piped, invidious, innertube, ytdlCore] = await Promise.allSettled([
-    test(() => cobaltGetAudioUrl(testVideoId)),
-    test(() => pipedGetAudioUrl(testVideoId)),
-    test(() => invidiousGetAudioUrl(testVideoId)),
-    test(() => innertubeGetAudioUrl(testVideoId)),
-    test(() => ytdlCoreGetAudioUrl(testVideoId)),
-  ]);
-  const get = r => r.status === "fulfilled" ? r.value : { ok: false, error: r.reason?.message };
-
-  res.json({
-    testVideoId,
-    anyOk: [cobalt, piped, invidious, innertube, ytdlCore].some(r => r.status === "fulfilled" && r.value?.ok),
-    "1_cobalt":      get(cobalt),
-    "2_piped":       get(piped),
-    "3_invidious":   get(invidious),
-    "4_youtubei.js": get(innertube),
-    "5_ytdl-core":   get(ytdlCore),
-    env: { NODE_ENV: process.env.NODE_ENV },
-  });
 }));
 
 /** GET /api/saavn-india-gateway — allowlisted JioSaavn metadata proxy for local/direct Express parity with Vercel */

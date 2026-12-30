@@ -12,7 +12,9 @@
  */
 const jwt = require('jsonwebtoken');
 
-const ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || process.env.SESSION_SECRET || 'auralis-access-secret-change-me';
+const { getAuthConfig } = require('../config/authConfig');
+
+const ACCESS_SECRET = getAuthConfig().accessSecret;
 
 /**
  * Middleware: verify JWT access token.
@@ -58,4 +60,10 @@ function optionalAuth(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, optionalAuth };
+/** Use after requireAuth. */
+function requireAdmin(req, res, next) {
+  if (req.userRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  next();
+}
+
+module.exports = { requireAuth, optionalAuth, requireAdmin };

@@ -1,5 +1,5 @@
 import type { Track } from '../providers/schemas';
-import { getApiOwnerId, getApiToken } from './api';
+import { getApiOwnerId } from './api';
 
 export interface VideoMatchInfo {
   found: boolean;
@@ -165,25 +165,11 @@ export async function fetchMusicVideoMatch(
   }
 }
 
-export async function updateVideoOffset(track: Track, offsetSec: number): Promise<number> {
+/** Saved on this device only, so one listener's nudge never shifts the video for everyone. */
+export function updateVideoOffset(track: Track, offsetSec: number): void {
   const clamped = Math.max(-15, Math.min(15, Math.round(offsetSec * 10) / 10));
-  const trackKey = track.id || buildCacheKey(track);
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const token = getApiToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  const res = await fetch(`/api/video-map/${encodeURIComponent(trackKey)}/offset`, {
-    method: 'PATCH',
-    headers,
-    body: JSON.stringify({ offsetSec: clamped }),
-  });
-  if (!res.ok) {
-    throw new Error(`Could not save sync offset (${res.status})`);
-  }
-
   const cached = getCachedVideoEntry(track);
   if (cached) {
     saveCachedVideoEntry(track, { ...cached, offsetSec: clamped });
   }
-  return clamped;
 }

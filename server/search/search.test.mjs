@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { manglishKey, levenshtein, fuzzyMatchToken, compactInitialisms, transliterateIndicToLatin } = require('./phonetic.js');
 const { dedupeTracks, detectVariant, cleanTitle } = require('./dedupe.js');
-const { filterByLanguage, rankSong, rankEntity, pickTopResult, suggestSpellings } = require('./rank.js');
+const { filterByLanguage, rankSong, rankEntity, orderArtists, pickTopResult, suggestSpellings } = require('./rank.js');
 
 // 1. Manglish phonetic equivalence
 assert.equal(manglishKey('kaathirunnu'), manglishKey('kathirunnu'));
@@ -60,6 +60,16 @@ assert.equal(cleanTitle(unique[0].title), 'Malare');
 const artistRanked = [rankEntity({ id: 'a1', name: 'Sushin Shyam', language: 'malayalam', followerCount: 500000 }, 'Sushin Shyam', 'malayalam', 6)];
 const topArtist = pickTopResult({ query: 'Sushin Shyam', songs: candidates, artists: artistRanked, albums: [] });
 assert.equal(topArtist?.type, 'artist');
+
+// 6b. A one-word search finds the known artist, not an unused page or a credit line with the exact word
+const byName = (list, q) => orderArtists(list.map((a) => rankEntity(a, q, 'all', 6))).map((a) => a.name);
+assert.deepEqual(byName([
+  { id: '1', name: 'Anirudh', followerCount: 7, creditOnly: true },
+  { id: '2', name: 'Anirudh Suswaram', followerCount: 0 },
+  { id: '3', name: 'Anirudh Ravichander', followerCount: 6814 },
+], 'anirudh'), ['Anirudh Ravichander', 'Anirudh Suswaram']);
+assert.equal(byName([{ id: '1', name: 'Shreya', followerCount: 0 }, { id: '2', name: 'Shreya Ghoshal', followerCount: 10813 }], 'shreya')[0], 'Shreya Ghoshal');
+assert.equal(byName([{ id: '1', name: 'Pritam & Arijit Singh', followerCount: 0, creditOnly: true }], 'pritam').length, 1);
 assert.equal(topArtist?.title, 'Sushin Shyam');
 
 // 7. Spelling suggestions

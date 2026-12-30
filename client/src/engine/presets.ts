@@ -81,15 +81,34 @@ export const INTENSITY_MODES = {
 } as const;
 
 export const SPATIAL_MODES = {
-  stereo: { id: 'stereo', label: 'Original Stereo' },
-  wide: { id: 'wide', label: 'Wide Stereo' },
-  headphone_spatial: { id: 'headphone_spatial', label: 'Headphone Spatial' },
-  crossfeed: { id: 'crossfeed', label: 'Crossfeed' },
-  cinematic: { id: 'cinematic', label: 'Cinematic Spatial' },
-  speaker: { id: 'speaker', label: 'Speaker Mode' },
+  stereo: { id: 'stereo', label: 'Original', hint: 'As the song was mixed' },
+  wide: { id: 'wide', label: 'Wide', hint: 'Broader stereo' },
+  headphone_spatial: { id: 'headphone_spatial', label: '3D Stage', hint: 'Instruments placed around you' },
+  crossfeed: { id: 'crossfeed', label: 'Crossfeed', hint: 'Relaxed, like speakers' },
+  cinematic: { id: 'cinematic', label: '3D Motion', hint: 'Moves with the song' },
+  speaker: { id: 'speaker', label: 'Speaker', hint: 'For phone or room speakers' },
 } as const;
 
-/** All 18 Auralis master presets ported as JSON-serializable definitions. */
+const SPACE_KEYS = ['spatialMode', 'stereoWidth', 'crossfeedAmount', 'spatialDepth'] as const;
+
+/**
+ * What choosing a preset changes. The 3D / Wide choice belongs to the listener: only the Spatial presets set it.
+ */
+export function presetDsp(preset: MasterPresetDefinition): Partial<DspProfileParams> & { spatialEnabled?: boolean } {
+  if (preset.category === 'Spatial') return { ...preset.dsp, spatialEnabled: true };
+  const tone: Partial<DspProfileParams> = { ...preset.dsp };
+  delete tone.spatialMode;
+  return tone;
+}
+
+/** The part of the sound a song change may touch: tone, never the 3D / Wide choice or its sliders. */
+export function presetTone(preset: MasterPresetDefinition): Partial<DspProfileParams> {
+  const tone: Partial<DspProfileParams> = { ...preset.dsp };
+  for (const key of SPACE_KEYS) delete tone[key];
+  return tone;
+}
+
+/** All 19 Auralis master presets ported as JSON-serializable definitions. */
 export const MASTER_PROFILES: readonly MasterPresetDefinition[] = [
   {
     id: 'reference',
@@ -189,6 +208,20 @@ export const MASTER_PROFILES: readonly MasterPresetDefinition[] = [
       crystalTreble: 5.2, airSparkle: 4.8, sibilanceControl: 2.5, trebleDetail: 4.0,
       spatialMode: 'wide', stereoWidth: 1.25, crossfeedAmount: 0.2, spatialDepth: 0.35,
       multibandEnabled: false, dynamicRangePreservation: true, bassCompression: 1.5,
+    },
+  },
+  {
+    id: 'motion_3d',
+    name: '3D Motion',
+    category: 'Spatial',
+    description: 'Instruments move around you where the song calls for it; the singer stays in front. Headphones only.',
+    tag: 'Moves with the song',
+    dsp: {
+      deepBass: 2.2, bassPunch: 2.8, bassTexture: 1.0, bassIntensity: 1.0, psychoacousticBass: true,
+      vocalClarity: 3.2, vocalPresence: 2.2, nasalReduction: 1.0, harshnessControl: 1.2, vocalWarmth: 0.8,
+      crystalTreble: 2.4, airSparkle: 2.2, sibilanceControl: 1.5, trebleDetail: 2.0,
+      spatialMode: 'cinematic', stereoWidth: 1.3, crossfeedAmount: 0, spatialDepth: 0.5,
+      multibandEnabled: false, dynamicRangePreservation: true, bassCompression: 1.8,
     },
   },
   {
@@ -361,6 +394,8 @@ export const EQ_PRESETS: readonly EqPresetDefinition[] = [
   { id: 'classical', name: 'Classical', bands: [3.0, 2.5, 1.5, 1.0, 0, 0, 0.5, 1.5, 2.5, 3.0] },
   { id: 'hip_hop', name: 'Hip-Hop', bands: [5.5, 5.0, 3.0, 1.0, -0.5, 0.5, 1.0, 2.0, 3.0, 3.5] },
   { id: 'pop', name: 'Pop', bands: [-0.5, 1.5, 3.0, 3.5, 2.0, 0.5, 1.0, 2.5, 3.5, 3.0] },
+  // Median of 5 JBL sport earphones (Endurance, Live) in the public AutoEq measurements, against the Harman target
+  { id: 'sport_signature', name: 'Sport Earphone Bass', bands: [6.0, 6.0, 3.5, 0, -1.0, 0.5, 1.0, 2.0, 1.5, 3.0] },
   { id: 'custom', name: 'Custom', bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0] },
 ];
 

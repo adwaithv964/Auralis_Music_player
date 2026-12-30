@@ -619,6 +619,17 @@ export function registerQueueTasteSignalsProvider(
   tasteSignalsResolver = provider;
 }
 
+let planned: { from: QueueCoreState; state: QueueCoreState; track: Track | null } | null = null;
+
+/** Computes the next step once per queue state, so preloading and playing always agree under shuffle. */
+function planNext(core: QueueCoreState) {
+  const keys = Object.keys(core) as (keyof QueueCoreState)[];
+  if (!planned || keys.some((k) => planned!.from[k] !== core[k])) {
+    planned = { from: core, ...advanceNextTrackState(core, tasteSignalsResolver?.() ?? null) };
+  }
+  return planned;
+}
+
 export interface QueueState extends QueueCoreState {
   /** Backward-compatible alias for userLane. */
   queue: Track[];
@@ -640,6 +651,8 @@ export interface QueueState extends QueueCoreState {
   cycleRepeat: () => void;
   setRepeat: (mode: RepeatMode) => void;
   setShuffle: (enabled: boolean) => void;
+  /** The exact track nextTrack() will return, without advancing (shuffle picks are committed here). */
+  peekNext: () => Track | null;
   nextTrack: () => Track | null;
   prevTrack: () => Track | null;
   resetQueue: () => void;
@@ -783,15 +796,13 @@ export const useQueueStore = create<QueueState>((set, get) => ({
 
   setShuffle: (shuffle) => set({ shuffle }),
 
+  peekNext: () => planNext(toCore(get())).track,
+
   nextTrack: () => {
-    let picked: Track | null = null;
-    const signals = tasteSignalsResolver ? tasteSignalsResolver() : null;
-    set((state) => {
-      const res = advanceNextTrackState(toCore(state), signals);
-      picked = res.track;
-      return fromCore(res.state);
-    });
-    return picked;
+    const plan = planNext(toCore(get()));
+    planned = null;
+    set(fromCore(plan.state));
+    return plan.track;
   },
 
   prevTrack: () => {

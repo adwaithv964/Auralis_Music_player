@@ -188,6 +188,35 @@ function settingsV2Key(ownerId: string | null): string | null {
   return ownerId === 'anon' ? SETTINGS_V2_LS_PREFIX : `${SETTINGS_V2_LS_PREFIX}:${ownerId}`;
 }
 
+/** Saved in two places: localStorage is readable at once on start and survives when IndexedDB cannot be opened. */
+function persistSound(st: SettingsState): void {
+  const saved = {
+    schemaVersion: 2,
+    ...st.dsp,
+    albumPresets: st.albumPresets,
+    albumPresetsOptIn: st.rememberAlbumPreset,
+    defaultPresetId: st.defaultPresetId,
+  };
+  const key = settingsV2Key(st.activeOwnerId);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(saved));
+  } catch {
+    // ignore quota errors
+  }
+  void saveSettingsToDb(saved, st.activeOwnerId!);
+}
+
+export function readSavedSound(ownerId: string | null): MigratedLegacySettings | null {
+  try {
+    const key = settingsV2Key(ownerId);
+    const saved: unknown = key ? JSON.parse(localStorage.getItem(key) ?? 'null') : null;
+    return saved && typeof saved === 'object' ? (saved as MigratedLegacySettings) : null;
+  } catch {
+    return null;
+  }
+}
+
 function readAppearanceFromLs(ownerId: string | null): PersistedAppearance {
   try {
     const key = appearanceKey(ownerId);
@@ -279,13 +308,41 @@ const DEFAULT_SETTINGS_VALUES = {
   crossfadeSec: 0,
   gapless: true,
   videoCompanionEnabled: false,
-  rememberAlbumPreset: true,
+  rememberAlbumPreset: false,
   defaultPresetId: 'reference',
   albumPresets: {} as Record<string, string>,
   includeAltVersionsInQueue: false,
   sleepTimer: { mode: 'off', endsAt: null, label: 'Off' } as SleepTimerState,
   dsp: DEFAULT_DSP,
 };
+
+type SoundState = Pick<SettingsState, 'dsp' | 'albumPresets' | 'rememberAlbumPreset' | 'defaultPresetId'>;
+
+function mergeSound(state: SoundState, legacy: MigratedLegacySettings | null): SoundState {
+  const legacyRecord = (legacy ?? {}) as Record<string, unknown>;
+  const nextDsp: DspPreferences = {
+    ...state.dsp,
+    ...(legacy ? (legacy as Partial<DspPreferences>) : {}),
+    eqBands:
+      Array.isArray(legacy?.eqBands) && legacy.eqBands.length === 10
+        ? legacy.eqBands.map(Number)
+        : state.dsp.eqBands,
+  };
+  const albumPresets =
+    typeof legacyRecord.albumPresets === 'object' && legacyRecord.albumPresets !== null
+      ? (legacyRecord.albumPresets as Record<string, string>)
+      : state.albumPresets;
+  // The older `rememberAlbumPreset` key was on for everyone without asking and changed the sound between songs
+  const rememberAlbumPreset =
+    typeof legacyRecord.albumPresetsOptIn === 'boolean'
+      ? legacyRecord.albumPresetsOptIn
+      : state.rememberAlbumPreset;
+  const defaultPresetId =
+    typeof legacyRecord.defaultPresetId === 'string'
+      ? legacyRecord.defaultPresetId
+      : nextDsp.activeProfile || state.defaultPresetId;
+  return { dsp: nextDsp, albumPresets, rememberAlbumPreset, defaultPresetId };
+}
 
 export const useSettingsStore = create<SettingsState>((set, get) => ({
   activeOwnerId: 'anon',
@@ -315,15 +372,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const st = get();
     if (!st.activeOwnerId) return;
     writeAppearanceToLs(st.activeOwnerId, st);
-    void saveSettingsToDb(
-      {
-        ...st.dsp,
-        albumPresets: st.albumPresets,
-        rememberAlbumPreset: st.rememberAlbumPreset,
-        defaultPresetId: st.defaultPresetId,
-      },
-      st.activeOwnerId,
-    );
+    persistSound(st);
     if (st.activeOwnerId.startsWith('user:')) {
       const remotePatch: Record<string, unknown> = {};
       if (partial.theme !== undefined) remotePatch.theme = st.theme;
@@ -359,33 +408,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }));
     const st = get();
     if (!st.activeOwnerId) return;
-    const next = st.dsp;
-    const lsKey = settingsV2Key(st.activeOwnerId);
-    if (lsKey) {
-      try {
-        localStorage.setItem(
-          lsKey,
-          JSON.stringify({
-            schemaVersion: 2,
-            ...next,
-            albumPresets: st.albumPresets,
-            rememberAlbumPreset: st.rememberAlbumPreset,
-            defaultPresetId: st.defaultPresetId,
-          }),
-        );
-      } catch {
-        // ignore quota errors
-      }
-    }
-    void saveSettingsToDb(
-      {
-        ...next,
-        albumPresets: st.albumPresets,
-        rememberAlbumPreset: st.rememberAlbumPreset,
-        defaultPresetId: st.defaultPresetId,
-      },
-      st.activeOwnerId,
-    );
+    persistSound(st);
   },
 
   setAlbumPreset: (albumKey, presetId) => {
@@ -395,32 +418,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     }));
     const st = get();
     if (!st.activeOwnerId) return;
-    const lsKey = settingsV2Key(st.activeOwnerId);
-    if (lsKey) {
-      try {
-        localStorage.setItem(
-          lsKey,
-          JSON.stringify({
-            schemaVersion: 2,
-            ...st.dsp,
-            albumPresets: st.albumPresets,
-            rememberAlbumPreset: st.rememberAlbumPreset,
-            defaultPresetId: st.defaultPresetId,
-          }),
-        );
-      } catch {
-        // ignore
-      }
-    }
-    void saveSettingsToDb(
-      {
-        ...st.dsp,
-        albumPresets: st.albumPresets,
-        rememberAlbumPreset: st.rememberAlbumPreset,
-        defaultPresetId: st.defaultPresetId,
-      },
-      st.activeOwnerId,
-    );
+    persistSound(st);
   },
 
   setSleepTimer: (mode, minutes = 15) => {
@@ -449,6 +447,8 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     set((state) => ({
       ...state,
       ...DEFAULT_SETTINGS_VALUES,
+      // Before the network answers: playing or moving a slider meanwhile must not start from defaults
+      ...mergeSound(DEFAULT_SETTINGS_VALUES, readSavedSound(nextOwnerId)),
       activeOwnerId: nextOwnerId,
       theme: saved.theme ?? DEFAULT_SETTINGS_VALUES.theme,
       accentMode,
@@ -476,27 +476,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   hydrateSettings: (legacy, mongoPrefs) => {
     set((state) => {
       if (!state.activeOwnerId) return state;
-      const legacyRecord = (legacy ?? {}) as Record<string, unknown>;
-      const nextDsp: DspPreferences = {
-        ...state.dsp,
-        ...(legacy ? (legacy as Partial<DspPreferences>) : {}),
-        eqBands:
-          Array.isArray(legacy?.eqBands) && legacy.eqBands.length === 10
-            ? legacy.eqBands.map(Number)
-            : state.dsp.eqBands,
-      };
-      const albumPresets =
-        typeof legacyRecord.albumPresets === 'object' && legacyRecord.albumPresets !== null
-          ? (legacyRecord.albumPresets as Record<string, string>)
-          : state.albumPresets;
-      const rememberAlbumPreset =
-        typeof legacyRecord.rememberAlbumPreset === 'boolean'
-          ? legacyRecord.rememberAlbumPreset
-          : state.rememberAlbumPreset;
-      const defaultPresetId =
-        typeof legacyRecord.defaultPresetId === 'string'
-          ? legacyRecord.defaultPresetId
-          : nextDsp.activeProfile || state.defaultPresetId;
+      const sound = mergeSound(state, legacy);
 
       const savedLs = readAppearanceFromLs(state.activeOwnerId);
       const theme: ThemeMode =
@@ -573,10 +553,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         gapless,
         reducedMotion,
         density,
-        albumPresets,
-        rememberAlbumPreset,
-        defaultPresetId,
-        dsp: nextDsp,
+        ...sound,
       };
     });
   },

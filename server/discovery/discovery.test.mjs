@@ -11,6 +11,7 @@ const {
   rankPickedForYou,
   rankUserMostPlayed,
   rankMostListened,
+  rankTrending,
 } = require('./rank.js');
 const { recordEvents, getUserPersonalizedSignals, recentEventMap } = require('./events.js');
 const { getShelves, getMoreShelfItems } = require('./shelves.js');
@@ -51,6 +52,20 @@ test('normalizeSongItem never fabricates YYYY-01-01 when release_date is missing
   assert.ok(withRel);
   assert.equal(withRel.releaseDate, '2026-12-08');
   assert.equal(withRel.year, '2026');
+});
+
+test('rankTrending prefers fast-growing songs of the last year and falls back to old hits only when short', () => {
+  const nowMs = Date.parse('2026-12-30T00:00:00Z');
+  const song = (id, releaseDate, playCount) => ({ id, title: `Song ${id}`, artist: `Artist ${id}`, releaseDate, playCount });
+  const fresh = Array.from({ length: 12 }, (_, i) => song(`n${i}`, '2026-11-01', 50_000));
+  const hot = song('hot', '2026-12-10', 5_000_000);
+  const old = song('old', '2017-01-01', 900_000_000);
+  const ids = rankTrending([old, ...fresh, hot], new Map(), { nowMs }).map((t) => t.id);
+  assert.equal(ids.includes('old'), false);
+  assert.ok(ids.indexOf('hot') < 4);
+  const short = rankTrending([old, hot, song('undated', '', 10)], new Map(), { nowMs }).map((t) => t.id);
+  assert.equal(short[0], 'hot');
+  assert.equal(short.length, 3);
 });
 
 test('filterAndRankNewReleases rejects missing, future, invalid, compilation, and remix tracks and sorts newest-first', () => {
@@ -176,7 +191,7 @@ test('getShelves & getMoreShelfItems handle cold-start, DB-offline, user isolati
 
   const future = Date.now() + 600_000;
   discoveryCache.store.set('disc:launch:malayalam', { value: { charts: [], new_albums: [] }, fetchedAt: now, expiresAt: future });
-  discoveryCache.store.set('disc:trending:malayalam', {
+  discoveryCache.store.set('disc:trending:v2:malayalam', {
     value: { items: makeSongs('tr', 18, 'TrendArtist'), excludedCount: 0 },
     fetchedAt: now,
     expiresAt: future,
@@ -301,7 +316,7 @@ test('multi-select musicLanguages (e.g. malayalam + telugu) filters Home, Trendi
       fetchedAt: now,
       expiresAt: future,
     });
-    discoveryCache.store.set(`disc:trending:${lang}`, {
+    discoveryCache.store.set(`disc:trending:v2:${lang}`, {
       value: { items: makeSongsForLang(lang, `tr-${lang}`, 8), excludedCount: 0 },
       fetchedAt: now,
       expiresAt: future,
@@ -316,7 +331,7 @@ test('multi-select musicLanguages (e.g. malayalam + telugu) filters Home, Trendi
       fetchedAt: now,
       expiresAt: future,
     });
-    discoveryCache.store.set(`disc:popular_artists:v2:${lang}`, {
+    discoveryCache.store.set(`disc:popular_artists:v3:${lang}`, {
       value: [
         { id: `${lang}-a1`, name: `${lang} A1`, artworkUrl: '', language: lang },
         { id: `${lang}-a2`, name: `${lang} A2`, artworkUrl: '', language: lang },

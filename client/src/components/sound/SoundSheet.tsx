@@ -3,6 +3,8 @@ import { auralisEngine } from '../../engine/AudioEngine';
 import { DEVICE_PROFILES, MASTER_PROFILES, getPresetById } from '../../engine/presets';
 import { usePlayerStore, useSettingsStore, useUiStore } from '../../stores';
 import { CloseIcon, SlidersIcon } from '../ui/Icons';
+import { SafeRange } from '../ui/SafeRange';
+import { SpacePicker } from './SpacePicker';
 import styles from './SoundSheet.module.css';
 
 const FAVOURITE_PRESET_IDS = [
@@ -97,7 +99,6 @@ export function SoundSheet() {
     ? MASTER_PROFILES
     : MASTER_PROFILES.filter((p) => (FAVOURITE_PRESET_IDS as readonly string[]).includes(p.id));
 
-  const spaceValue = dsp.spatialEnabled ? Math.round((dsp.stereoWidth - 0.8) * 100) : 0;
 
   return (
     <div
@@ -134,6 +135,13 @@ export function SoundSheet() {
         </header>
 
         <div className={styles.body}>
+          <div>
+            <div className={styles.sectionHeader}>
+              <h3 className={styles.sectionTitle}>3D Sound</h3>
+            </div>
+            <SpacePicker />
+          </div>
+
           {/* 1. Preset */}
           <div>
             <div className={styles.sectionHeader}>
@@ -157,9 +165,6 @@ export function SoundSheet() {
                     aria-pressed={isSelected}
                     onClick={() => {
                       auralisEngine.setPreset(preset.id, rememberAlbumPreset && Boolean(albumKey));
-                      if (!albumKey) {
-                        updateSettings({ defaultPresetId: preset.id });
-                      }
                     }}
                   >
                     <span className={styles.presetName}>{preset.name}</span>
@@ -178,20 +183,13 @@ export function SoundSheet() {
                 {dsp.deepBass > 0 ? `+${dsp.deepBass.toFixed(1)}` : dsp.deepBass.toFixed(1)} dB
               </span>
             </div>
-            <input
+            <SafeRange
               id="sound-bass"
-              type="range"
-              className={styles.range}
               min={-6}
               max={10}
               step={0.5}
               value={dsp.deepBass}
-              onChange={(e) =>
-                updateDsp({
-                  soundEngineEnabled: true,
-                  deepBass: Number(e.target.value),
-                })
-              }
+              onChange={(v) => updateDsp({ soundEngineEnabled: true, deepBass: v })}
             />
           </div>
 
@@ -203,52 +201,13 @@ export function SoundSheet() {
                 {dsp.vocalClarity > 0 ? `+${dsp.vocalClarity.toFixed(1)}` : dsp.vocalClarity.toFixed(1)} dB
               </span>
             </div>
-            <input
+            <SafeRange
               id="sound-vocals"
-              type="range"
-              className={styles.range}
               min={-4}
               max={8}
               step={0.5}
               value={dsp.vocalClarity}
-              onChange={(e) =>
-                updateDsp({
-                  soundEngineEnabled: true,
-                  vocalClarity: Number(e.target.value),
-                })
-              }
-            />
-          </div>
-
-          {/* 4. Space */}
-          <div className={styles.sliderBlock}>
-            <div className={styles.sliderTop}>
-              <label htmlFor="sound-space">Space</label>
-              <span className={styles.sliderVal}>
-                {dsp.spatialEnabled ? `${spaceValue}%` : 'Off'}
-              </span>
-            </div>
-            <input
-              id="sound-space"
-              type="range"
-              className={styles.range}
-              min={0}
-              max={100}
-              step={5}
-              value={Math.max(0, Math.min(100, spaceValue))}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (v === 0) {
-                  updateDsp({ spatialEnabled: false, stereoWidth: 1.0, spatialDepth: 0 });
-                } else {
-                  updateDsp({
-                    soundEngineEnabled: true,
-                    spatialEnabled: true,
-                    stereoWidth: 0.8 + v / 100,
-                    spatialDepth: Math.round((v / 100) * 60),
-                  });
-                }
-              }}
+              onChange={(v) => updateDsp({ soundEngineEnabled: true, vocalClarity: v })}
             />
           </div>
 

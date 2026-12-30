@@ -34,7 +34,7 @@
   z-index: 9999;
   padding: 10px 16px;
   background: var(--accent);
-  color: #14110F;
+  color: var(--accent-ink);
   font-weight: 700;
   border-radius: var(--radius-md);
 }

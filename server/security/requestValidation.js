@@ -179,6 +179,27 @@ function validateSaavnGatewayUrl(rawUrl) {
   return { ok: true, url: targetUrl.toString() };
 }
 
+const AUDIUS_HOSTS = ['open-audio-validator.com', 'audius.co', 'staked.cloud', 'theblueprint.xyz', 'decentralizeaudio.xyz', 'audiusindex.org'];
+const ARTWORK_HOSTS = [
+  ...ALLOWED_GATEWAY_HOSTS,
+  ...AUDIUS_HOSTS,
+  'saavncdn.com',
+  'mzstatic.com',
+  'last.fm',
+  'lastfm.freetls.fastly.net',
+  'scdn.co',
+  'tmdb.org',
+  'ytimg.com',
+];
+
+/** Returns the parsed URL when it is plain HTTPS on one of the given hosts (or a subdomain), else null. */
+function parseAllowedUrl(rawUrl, hosts) {
+  if (typeof rawUrl !== 'string' || rawUrl.length > MAX_GATEWAY_URL_LENGTH || !URL.canParse(rawUrl)) return null;
+  const url = new URL(rawUrl);
+  if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
+  return hosts.some((h) => url.hostname === h || url.hostname.endsWith(`.${h}`)) ? url : null;
+}
+
 function validateOptionalTextParam(value, name) {
   if (value === undefined) return { ok: true, value: '' };
   if (typeof value !== 'string') {
@@ -232,6 +253,9 @@ function validateSaavnStreamQuery(query = {}, headers = {}) {
 }
 
 module.exports = {
+  AUDIUS_HOSTS,
+  ARTWORK_HOSTS,
+  parseAllowedUrl,
   MAX_GATEWAY_URL_LENGTH,
   MAX_STREAM_PARAM_LENGTH,
   SUPPORTED_MUSIC_LANGUAGES,

@@ -31,7 +31,7 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
   const isPlaying = usePlayerStore((s) => s.status === 'playing');
 
   const albumPresets = useSettingsStore((s) => s.albumPresets);
-  const defaultPresetId = useSettingsStore((s) => s.defaultPresetId);
+  const rememberAlbumPreset = useSettingsStore((s) => s.rememberAlbumPreset);
   const setAlbumPreset = useSettingsStore((s) => s.setAlbumPreset);
 
   const [albumFetch, setAlbumFetch] = useState<{ key: string; tracks: Track[] }>({
@@ -110,7 +110,7 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
   const coverUrl = tracks[0]?.artworkUrl ?? '';
   const artist = tracks[0]?.artist ?? '';
   const primaryArtist = artist.split(/[,&]/)[0]?.trim() ?? '';
-  const selectedPreset = albumPresets[albumKey] ?? defaultPresetId;
+  const selectedPreset = (rememberAlbumPreset && albumPresets[albumKey]) || '';
   const headerTint = useHeaderTint(coverUrl);
 
   return (
@@ -134,7 +134,7 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
             <button
               type="button"
               className={styles.shelfShowAll}
-              style={{ alignSelf: 'flex-start', padding: 0, minHeight: 28 }}
+              style={{ alignSelf: 'flex-start', padding: 0, minHeight: 44 }}
               onClick={() => primaryArtist && navigate({ page: 'artist', id: primaryArtist })}
             >
               {artist}
@@ -177,9 +177,11 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
                 value={selectedPreset}
                 onChange={(e) => {
                   setAlbumPreset(albumKey, e.target.value);
-                  showToast(`Saved album preset for "${albumName}"`);
+                  if (e.target.value) useSettingsStore.getState().updateSettings({ rememberAlbumPreset: true });
+                  showToast(e.target.value ? `Saved album preset for "${albumName}"` : `No own preset for "${albumName}"`);
                 }}
               >
+                <option value="">Same as other songs</option>
                 {MASTER_PROFILES.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -208,7 +210,6 @@ export function AlbumPage({ albumId }: AlbumPageProps) {
           onPlay={(t) => void playTrackList(tracks, t)}
           onToggleLike={(t) => void toggleFavorite(t)}
           onOpenMenu={(t, x, y) => openContextMenu({ track: t, x, y })}
-          maxHeight={620}
         />
       )}
     </div>

@@ -63,7 +63,6 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
     match: null,
   });
   const [offsetSec, setOffsetSec] = useState<number>(0);
-  const [offsetSaving, setOffsetSaving] = useState(false);
   const [syncExpanded, setSyncExpanded] = useState(false);
   const [theater, setTheater] = useState(false);
   const [syncNoticeState, setSyncNoticeState] = useState<{ trackId: string; message: string }>({
@@ -265,19 +264,12 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
     else auralisEngine.seekToSeconds(targetSec);
   };
 
-  const handleNudgeOffset = async (deltaSec: number) => {
+  const handleNudgeOffset = (deltaSec: number) => {
     const next = Math.max(-15, Math.min(15, Math.round((offsetSec + deltaSec) * 10) / 10));
     offsetRef.current = next;
     setOffsetSec(next);
     controllerRef.current?.setOffset(next);
-    setOffsetSaving(true);
-    try {
-      await updateVideoOffset(track, next);
-    } catch {
-      // keep local offset even if offline
-    } finally {
-      setOffsetSaving(false);
-    }
+    updateVideoOffset(track, next);
   };
 
   if (loading) {
@@ -407,7 +399,6 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
             <span>
               Adjust sync:{' '}
               <strong style={{ color: 'var(--text-primary)' }}>{offsetLabel}</strong>
-              {offsetSaving ? ' (saving)' : ''}
             </span>
             <span>{syncExpanded ? 'Hide' : 'Adjust'}</span>
           </button>
@@ -420,7 +411,7 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
               <div className={styles.syncBtns}>
                 <button
                   type="button"
-                  onClick={() => void handleNudgeOffset(-0.1)}
+                  onClick={() => handleNudgeOffset(-0.1)}
                   className={styles.nudgeBtn}
                   aria-label="Nudge video earlier by 0.1 seconds"
                 >
@@ -428,7 +419,7 @@ export function MusicVideoTab({ track, onNoMatch, onTheaterChange }: MusicVideoT
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleNudgeOffset(0.1)}
+                  onClick={() => handleNudgeOffset(0.1)}
                   className={styles.nudgeBtn}
                   aria-label="Nudge video later by 0.1 seconds"
                 >

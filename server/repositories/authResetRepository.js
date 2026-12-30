@@ -21,7 +21,7 @@ function createAuthResetRepository() {
     },
 
     async updateById(userId, update) {
-      return UserAuth.findByIdAndUpdate(userId, { $set: update }, { new: true }).lean();
+      return UserAuth.findByIdAndUpdate(userId, { $set: update }, { returnDocument: 'after' }).lean();
     },
   };
 
@@ -57,7 +57,7 @@ function createAuthResetRepository() {
       return PasswordResetChallenge.findByIdAndUpdate(
         id,
         { $inc: { attempts: 1 } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
     },
 
@@ -65,7 +65,7 @@ function createAuthResetRepository() {
       return PasswordResetChallenge.findOneAndUpdate(
         { _id: id, consumedAt: null },
         { $set: { resetTokenHash, verifiedAt, expiresAt } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
     },
 
@@ -79,7 +79,7 @@ function createAuthResetRepository() {
           expiresAt: { $gt: now },
         },
         { $set: { consumedAt: now } },
-        { new: true },
+        { returnDocument: 'after' },
       ).lean();
     },
   };
@@ -98,7 +98,7 @@ function createAuthResetRepository() {
           $inc: { count: 1 },
           $setOnInsert: { expiresAt },
         },
-        { upsert: true, new: true },
+        { upsert: true, returnDocument: 'after' },
       ).lean();
 
       const count = updated?.count ?? 1;

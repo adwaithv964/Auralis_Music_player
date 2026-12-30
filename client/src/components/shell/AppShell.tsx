@@ -9,6 +9,7 @@ import { SearchPage } from '../../pages/SearchPage';
 import { SettingsPage } from '../../pages/SettingsPage';
 import { useAuth } from '../../context/useAuth';
 import { migrateLegacyClientState } from '../../persistence/migrate';
+import { readSavedSound } from '../../stores/settingsStore';
 import { toOwnerKey } from '../../persistence/identitySession';
 import { initListenTracker } from '../../recs/listenTracker';
 import { api, getApiSessionEpoch } from '../../services/api';
@@ -104,20 +105,24 @@ export function AppShell() {
 
     const init = async () => {
       try {
-        const [localState, bootRes, plRes] = await Promise.allSettled([
-          migrateLegacyClientState(ownerKey),
+        // The last song comes back at once; waiting for the network would replace a song started meanwhile
+        const localState = migrateLegacyClientState(ownerKey).catch(() => null);
+        const [localVal, bootRes, plRes] = await Promise.allSettled([
+          localState.then((local) => {
+            if (local?.playback && active && getApiSessionEpoch() === startEpoch && !usePlayerStore.getState().currentTrack) {
+              usePlayerStore.getState().hydratePlayer(local.playback);
+            }
+            return local;
+          }),
           api.fetchBootstrap(),
           api.getPlaylists(),
         ]);
         if (!active || getApiSessionEpoch() !== startEpoch) return;
 
-        const localVal = localState.status === 'fulfilled' ? localState.value : null;
-        if (localVal?.playback) {
-          usePlayerStore.getState().hydratePlayer(localVal.playback);
-        }
-
         const mongoPrefs = bootRes.status === 'fulfilled' ? bootRes.value.preferences : undefined;
-        hydrateSettings(localVal?.settings ?? null, mongoPrefs);
+        const dbSound = localVal.status === 'fulfilled' ? localVal.value?.settings : null;
+        // resetSettings already loaded the localStorage copy, and the listener may have changed it since
+        hydrateSettings(readSavedSound(ownerKey) ? null : (dbSound ?? null), mongoPrefs);
 
         if (bootRes.status === 'fulfilled') {
           hydrateFromBootstrap(bootRes.value);

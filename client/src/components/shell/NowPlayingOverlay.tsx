@@ -436,7 +436,7 @@ export function NowPlayingOverlay() {
         </span>
       </div>
 
-      <div className={styles.center} data-video-active={tab === 'video' ? 'true' : undefined}>
+      <div className={styles.center} data-video-active={tab === 'video' ? 'true' : undefined} data-queue={tab === 'queue' || undefined}>
         {tab === 'video' && !hasKnownNoMatch ? (
           <Suspense fallback={<p style={{ color: 'var(--text-secondary)' }}>Loading video…</p>}>
             <MusicVideoTab
@@ -455,7 +455,7 @@ export function NowPlayingOverlay() {
             No verified official music video available for this track.
           </p>
         ) : tab === 'queue' ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '60vh', overflowY: 'auto' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <strong style={{ fontSize: 'var(--text-sm)', color: 'var(--text-secondary)' }}>
               Up next ({nextUp.length})
             </strong>
@@ -521,7 +521,7 @@ export function NowPlayingOverlay() {
                     ? 'Reconnecting…'
                     : status === 'error'
                       ? 'Stream interrupted — tap Retry'
-                      : `${currentTrack.artist}${currentTrack.album ? ` · ${currentTrack.album}` : ''}`}
+                      : [currentTrack.artist, currentTrack.album].filter(Boolean).join(' · ')}
                 </p>
                 {status === 'error' && (
                   <button

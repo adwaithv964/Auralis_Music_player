@@ -1,0 +1,100 @@
+.eq {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 640px;
+}
+
+.graph {
+  width: 100%;
+  height: auto;
+  display: block;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-base);
+}
+
+.graph[data-drawing] {
+  border-color: var(--accent);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.gridLine,
+.zero {
+  stroke: var(--border-subtle);
+  stroke-width: 1;
+}
+
+.zero {
+  stroke: var(--border-strong);
+}
+
+.curve {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.dot {
+  fill: var(--accent);
+}
+
+.labels {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.drawBtn {
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-base);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.drawBtn[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.drawBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.drawBtn:focus-visible {
+  outline: var(--focus-ring);
+}
+
+.fine summary {
+  line-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.bandRow {
+  display: grid;
+  grid-template-columns: 52px 1fr 62px;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+
+.bandVal {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}

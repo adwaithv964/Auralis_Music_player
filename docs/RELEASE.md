@@ -33,8 +33,8 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 - `GET /api/shelves` (ETag + `304`, queued/pre-warmed discovery shelves, original artwork resolution)
 - `POST /api/events` (`202 Accepted` batched play/like telemetry)
 - `GET /api/youtube/video-match` (Data API v3 + JioSaavn native video + quota guard + `cacheOnly=1`)
-- `PATCH /api/video-map/:trackId/offset` (shared +/-`0.1 s` sync nudge persistence)
-- `PUT /api/video-map/:trackId/override` (authenticated owner manual pin/clear override)
+- `PUT /api/video-map/:trackId/override` (`role: admin` accounts only: manual pin/clear override)
+- `POST /api/auth/register/email-code` (sends the 6-digit code that `POST /api/auth/register` now requires; needs `SMTP_*` variables)
 - `GET /api/video-map/quota` (public safe daily quota telemetry — zero secrets exposed)
 
 ---
@@ -44,6 +44,7 @@ All MongoDB and client storage changes between `main` and `rebuild` are **100% a
 1. **Owner confirms release explicitly** (`"merge rebuild to main"` or explicit written go-ahead — `/next` alone never triggers merge).
 2. Ensure Render production environment variables include:
    - `YOUTUBE_API_KEY` (YouTube Data API v3 server key; **never** exposed in client env)
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` and `PASSWORD_RESET_SECRET` (new accounts cannot be created without email)
    - Existing `MONGODB_URI`, `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `SESSION_SECRET`, `ALLOWED_ORIGINS` (`https://auralis-music-player.vercel.app`)
 3. Merge `rebuild` into `main` cleanly and push:
    ```bash

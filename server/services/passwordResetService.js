@@ -48,7 +48,7 @@ function createPasswordResetService({
 
   function hmacDigest(purpose, value) {
     return crypto
-      .createHmac('sha256', resetSecret || 'auralis-reset-fallback')
+      .createHmac('sha256', resetSecret)
       .update(`${purpose}:${value}`)
       .digest('hex');
   }
@@ -71,7 +71,7 @@ function createPasswordResetService({
     if (!res.allowed) {
       throw createServiceError(
         429,
-        'Too many verification attempts. Please wait 15 minutes before trying again.',
+        'Too many attempts. Please wait 15 minutes before trying again.',
         'RATE_LIMITED',
       );
     }
@@ -93,6 +93,81 @@ function createPasswordResetService({
     const recoveryCode = generateFormattedRecoveryCode();
     const recoveryCodeHash = hmacDigest('recovery', normalizeRecoveryCode(recoveryCode));
     return { recoveryCode, recoveryCodeHash };
+  }
+
+  async function sendOtp({ method, email, userId, send, failMessage }) {
+    await challengeRepo.invalidateActiveForEmail(email, method);
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    const challengeId = crypto.randomBytes(16).toString('hex');
+    await challengeRepo.create({
+      challengeId,
+      ...(userId ? { userId } : {}),
+      email,
+      method,
+      codeHash: hmacDigest('otp', `${challengeId}:${code}`),
+      resetTokenHash: '',
+      attempts: 0,
+      maxAttempts: MAX_CHALLENGE_ATTEMPTS,
+      verifiedAt: null,
+      consumedAt: null,
+      expiresAt: new Date(Date.now() + OTP_TTL_MS),
+    });
+    try {
+      await send({ to: email, code, expiresMinutes: Math.floor(OTP_TTL_MS / 60000) });
+    } catch {
+      await challengeRepo.invalidateActiveForEmail(email, method);
+      throw createServiceError(502, failMessage, 'EMAIL_SEND_FAILED');
+    }
+    return challengeId;
+  }
+
+  async function checkOtp({ method, email, challengeId, code }) {
+    const challenge = await challengeRepo.findLatestActive({ email, method, challengeId });
+    if (!challenge) {
+      throw createServiceError(401, 'Verification code is invalid or expired. Request a new code.', 'INVALID_OTP');
+    }
+    // Count the attempt before comparing, so parallel guesses cannot get past the limit.
+    const { attempts, maxAttempts } = await challengeRepo.incrementAttempts(challenge._id);
+    const matches = safeHexEqual(hmacDigest('otp', `${challenge.challengeId}:${code}`), challenge.codeHash);
+    if (attempts > maxAttempts || (!matches && attempts === maxAttempts)) {
+      throw createServiceError(
+        429,
+        'Too many incorrect attempts. Request a new verification code.',
+        'MAX_ATTEMPTS_EXCEEDED',
+      );
+    }
+    if (!matches) throw createServiceError(401, 'Invalid verification code.', 'INVALID_OTP');
+    return challenge;
+  }
+
+  async function sendRegistrationCode({ email: rawEmail, clientIp = 'unknown' }) {
+    const check = validateEmail(rawEmail);
+    if (!check.ok) throw createServiceError(400, check.error, 'INVALID_INPUT');
+    const email = check.value;
+    await enforceLimit('register-ip', clientIp, 20);
+    await enforceLimit('register-email', email, 5);
+    if (!emailService.isConfigured()) {
+      throw createServiceError(503, 'New accounts are unavailable: email is not configured on this server.', 'SMTP_UNCONFIGURED');
+    }
+    if (await userRepo.findByEmail(email)) {
+      throw createServiceError(409, 'This email is already taken', 'EMAIL_TAKEN');
+    }
+    const challengeId = await sendOtp({
+      method: 'register_otp',
+      email,
+      send: emailService.sendRegistrationOtp,
+      failMessage: 'Unable to send the verification email right now. Please try again shortly.',
+    });
+    return { ok: true, challengeId, expiresInSeconds: Math.floor(OTP_TTL_MS / 1000) };
+  }
+
+  /** Proves ownership of the email once; the code cannot be used again. */
+  async function consumeRegistrationCode({ email, challengeId, code }) {
+    if (typeof challengeId !== 'string' || !challengeId || !/^\d{6}$/.test(code)) {
+      throw createServiceError(400, 'Enter the 6-digit code sent to your email. Reload the app if you do not see a code field.', 'EMAIL_CODE_REQUIRED');
+    }
+    await checkOtp({ method: 'register_otp', email, challengeId, code });
+    await challengeRepo.invalidateActiveForEmail(email, 'register_otp');
   }
 
   async function initiateReset({ email: rawEmail, method: rawMethod, clientIp = 'unknown' }) {
@@ -128,45 +203,18 @@ function createPasswordResetService({
         };
       }
 
-      await challengeRepo.invalidateActiveForEmail(email, 'email_otp');
-
-      const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-      const challengeId = crypto.randomBytes(16).toString('hex');
-      const expiresAt = new Date(Date.now() + OTP_TTL_MS);
-
-      const challenge = await challengeRepo.create({
-        challengeId,
-        userId: user._id,
-        email,
+      const challengeId = await sendOtp({
         method: 'email_otp',
-        codeHash: hmacDigest('otp', `${challengeId}:${code}`),
-        resetTokenHash: '',
-        attempts: 0,
-        maxAttempts: MAX_CHALLENGE_ATTEMPTS,
-        verifiedAt: null,
-        consumedAt: null,
-        expiresAt,
+        email,
+        userId: user._id,
+        send: emailService.sendPasswordResetOtp,
+        failMessage: 'Unable to send verification email right now. Try your security question or recovery code.',
       });
-
-      try {
-        await emailService.sendPasswordResetOtp({
-          to: user.email,
-          code,
-          expiresMinutes: Math.floor(OTP_TTL_MS / 60000),
-        });
-      } catch {
-        await challengeRepo.invalidateActiveForEmail(email, 'email_otp');
-        throw createServiceError(
-          502,
-          'Unable to send verification email right now. Try your security question or recovery code.',
-          'EMAIL_SEND_FAILED',
-        );
-      }
 
       return {
         ok: true,
         method,
-        challengeId: challenge.challengeId,
+        challengeId,
         expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
         message: genericMsg,
       };
@@ -221,41 +269,7 @@ function createPasswordResetService({
     const tokenExpiresAt = new Date(now.getTime() + RESET_TOKEN_TTL_MS);
 
     if (method === 'email_otp') {
-      const challenge = await challengeRepo.findLatestActive({
-        email,
-        method: 'email_otp',
-        challengeId,
-      });
-
-      if (!challenge) {
-        throw createServiceError(
-          401,
-          'Verification code is invalid or expired. Request a new code.',
-          'INVALID_OTP',
-        );
-      }
-
-      if (challenge.attempts >= challenge.maxAttempts) {
-        throw createServiceError(
-          429,
-          'Too many incorrect attempts. Request a new verification code.',
-          'MAX_ATTEMPTS_EXCEEDED',
-        );
-      }
-
-      const expectedHash = hmacDigest('otp', `${challenge.challengeId}:${proof}`);
-      if (!safeHexEqual(expectedHash, challenge.codeHash)) {
-        const updated = await challengeRepo.incrementAttempts(challenge._id);
-        const remaining = Math.max(0, (updated?.maxAttempts ?? MAX_CHALLENGE_ATTEMPTS) - (updated?.attempts ?? 1));
-        if (remaining === 0) {
-          throw createServiceError(
-            429,
-            'Too many incorrect attempts. Request a new verification code.',
-            'MAX_ATTEMPTS_EXCEEDED',
-          );
-        }
-        throw createServiceError(401, 'Invalid verification code.', 'INVALID_OTP');
-      }
+      const challenge = await checkOtp({ method: 'email_otp', email, challengeId, code: proof });
 
       await challengeRepo.markVerified(challenge._id, {
         resetTokenHash,
@@ -385,6 +399,18 @@ function createPasswordResetService({
     };
   }
 
+  async function requireCurrentPassword(userId, currentPassword) {
+    await enforceLimit('current-password', userId, 10);
+    const user = await userRepo.findById(userId, { includeSecrets: true });
+    if (!user) {
+      throw createServiceError(404, 'User not found', 'USER_NOT_FOUND');
+    }
+    if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+      throw createServiceError(401, 'Current password is incorrect', 'INVALID_PASSWORD');
+    }
+    return user;
+  }
+
   async function setupSecurityQuestion({ userId, currentPassword, question, answer }) {
     if (typeof currentPassword !== 'string' || !currentPassword) {
       throw createServiceError(400, 'Current password is required', 'INVALID_INPUT');
@@ -394,15 +420,7 @@ function createPasswordResetService({
       throw createServiceError(400, qCheck.error, 'INVALID_INPUT');
     }
 
-    const user = await userRepo.findById(userId, { includeSecrets: true });
-    if (!user) {
-      throw createServiceError(404, 'User not found', 'USER_NOT_FOUND');
-    }
-
-    const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!valid) {
-      throw createServiceError(401, 'Current password is incorrect', 'INVALID_PASSWORD');
-    }
+    await requireCurrentPassword(userId, currentPassword);
 
     const securityAnswerHash = await bcrypt.hash(qCheck.value.normalizedAnswer, bcryptRounds);
     const now = new Date();
@@ -425,15 +443,7 @@ function createPasswordResetService({
       throw createServiceError(400, 'Current password is required', 'INVALID_INPUT');
     }
 
-    const user = await userRepo.findById(userId, { includeSecrets: true });
-    if (!user) {
-      throw createServiceError(404, 'User not found', 'USER_NOT_FOUND');
-    }
-
-    const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!valid) {
-      throw createServiceError(401, 'Current password is incorrect', 'INVALID_PASSWORD');
-    }
+    await requireCurrentPassword(userId, currentPassword);
 
     const { recoveryCode, recoveryCodeHash } = await createInitialRecoveryRecord();
     const now = new Date();
@@ -462,15 +472,7 @@ function createPasswordResetService({
       throw createServiceError(400, 'New password must be different from your current password', 'SAME_PASSWORD');
     }
 
-    const user = await userRepo.findById(userId, { includeSecrets: true });
-    if (!user) {
-      throw createServiceError(404, 'User not found', 'USER_NOT_FOUND');
-    }
-
-    const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!valid) {
-      throw createServiceError(401, 'Current password is incorrect', 'INVALID_PASSWORD');
-    }
+    const user = await requireCurrentPassword(userId, currentPassword);
 
     const now = new Date();
     const passwordHash = await bcrypt.hash(pwCheck.value, bcryptRounds);
@@ -494,6 +496,10 @@ function createPasswordResetService({
 
   return {
     getCapabilities,
+    enforceLimit,
+    clearLimit: (prefix, identifier) => rateLimitRepo.clear(hashRateKey(prefix, identifier)),
+    sendRegistrationCode,
+    consumeRegistrationCode,
     createInitialRecoveryRecord,
     initiateReset,
     verifyIdentity,
