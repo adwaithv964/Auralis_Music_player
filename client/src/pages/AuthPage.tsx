@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useAuth } from '../context/useAuth';
+import { authPost } from '../services/authPost';
 import { useConnectivity } from '../services/useConnectivity';
 import styles from './AuthPage.module.css';
 
@@ -119,11 +120,7 @@ export function AuthPage() {
   };
 
   const sendRegistrationCode = async () => {
-    const res = await fetch('/api/auth/register/email-code', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: email.trim() }),
-    });
+    const res = await authPost('/api/auth/register/email-code', { email: email.trim() });
     const data = await readJsonSafe<{ challengeId: string }>(res, 'Could not send the verification code');
     setRegChallengeId(data.challengeId);
     setRegCode('');
@@ -199,11 +196,7 @@ export function AuthPage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/password-reset/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: trimmedEmail, method: resetMethod }),
-      });
+      const res = await authPost('/api/auth/password-reset/initiate', { email: trimmedEmail, method: resetMethod });
       const data = await readJsonSafe<{
         ok?: boolean;
         challengeId?: string | null;
@@ -232,15 +225,11 @@ export function AuthPage() {
     setNotice(null);
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/password-reset/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          method: resetMethod,
-          proof,
-          challengeId,
-        }),
+      const res = await authPost('/api/auth/password-reset/verify', {
+        email: email.trim(),
+        method: resetMethod,
+        proof,
+        challengeId,
       });
       const data = await readJsonSafe<{ verified?: boolean; resetToken?: string }>(
         res,
@@ -275,15 +264,10 @@ export function AuthPage() {
 
     setSubmitting(true);
     try {
-      const res = await fetch('/api/auth/password-reset/complete', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          resetToken,
-          newPassword,
-        }),
+      const res = await authPost('/api/auth/password-reset/complete', {
+        email: email.trim(),
+        resetToken,
+        newPassword,
       });
       const data = await readJsonSafe<{ ok?: boolean; recoveryCodeConsumed?: boolean }>(
         res,

@@ -7,6 +7,7 @@ import {
   SESSION_OWNER_LS_KEY,
 } from '../persistence/identitySession';
 import { setApiToken } from '../services/api';
+import { authPost } from '../services/authPost';
 import { connectivity } from '../services/connectivity';
 import { flushPlayEvents } from '../services/events';
 import { AuthContext, type AuthUser, type RegisterExtras } from './authContextDef';
@@ -312,12 +313,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       extras: RegisterExtras,
     ) => {
       const seq = ++authSeqRef.current;
-      const res = await fetch('/api/auth/register', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, email, password, ...extras }),
-      });
+      const res = await authPost('/api/auth/register', { username, email, password, ...extras });
       const data = await parseAuthJson(res, 'Registration failed');
       if (authSeqRef.current !== seq) return data.user;
       refreshAttempted.current = true;
@@ -349,12 +345,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(
     async (email: string, password: string) => {
       const seq = ++authSeqRef.current;
-      const res = await fetch('/api/auth/login', {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
-      });
+      const res = await authPost('/api/auth/login', { email, password });
       const data = await parseAuthJson(res, 'Login failed');
       if (authSeqRef.current !== seq) return data.user;
       refreshAttempted.current = true;
